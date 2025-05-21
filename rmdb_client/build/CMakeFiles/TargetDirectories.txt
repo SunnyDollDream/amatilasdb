@@ -1,3 +1,0 @@
-/home/sunnydoll/db2025/rmdb/rmdb_client/build/CMakeFiles/rmdb_client.dir
-/home/sunnydoll/db2025/rmdb/rmdb_client/build/CMakeFiles/edit_cache.dir
-/home/sunnydoll/db2025/rmdb/rmdb_client/build/CMakeFiles/rebuild_cache.dir
