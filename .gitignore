@@ -7,7 +7,7 @@
 
 # build
 /build/
-/rucbase_client/build/
+/rmdb_client/build/
 /cmake-build-debug/
 /cmake-build-wsl_profile_debug
 *.out
