@@ -132,18 +132,15 @@ void DiskManager::create_file(const std::string &path) {
  * @param {string} &path 文件所在路径
  */
 void DiskManager::destroy_file(const std::string &path) {
-    // 检查文件是否已打开
     if (path2fd_.find(path) != path2fd_.end()) {
         throw FileNotClosedError(path);
     }
 
     if (unlink(path.c_str()) != 0) {
-        // 处理文件不存在的情况
         if (errno == ENOENT) {
             throw FileNotFoundError(path);
-        } else {
-            throw UnixError();
         }
+        throw UnixError();
     }
 }
 
