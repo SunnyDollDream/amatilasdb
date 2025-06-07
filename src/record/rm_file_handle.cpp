@@ -10,6 +10,9 @@ See the Mulan PSL v2 for more details. */
 
 #include "rm_file_handle.h"
 
+void update_file_hdr(DiskManager* disk_manager, int fd, const RmFileHdr& file_hdr) {
+    disk_manager->write_page(fd, RM_FILE_HDR_PAGE, (char*)&file_hdr, sizeof(RmFileHdr));
+}
 /**
  * @description: 获取当前表中记录号为rid的记录
  * @param {Rid&} rid 记录号，指定记录的位置
@@ -17,11 +20,18 @@ See the Mulan PSL v2 for more details. */
  * @return {unique_ptr<RmRecord>} rid对应的记录对象指针
  */
 std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* context) const {
-    // Todo:
-    // 1. 获取指定记录所在的page handle
-    // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
+    RmPageHandle page_handle = fetch_page_handle(rid.page_no);
 
-    return nullptr;
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        throw RecordNotFoundError(rid.page_no, rid.slot_no); // 明确异常类型
+    }
+
+    char* slot_data = page_handle.get_slot(rid.slot_no);
+    auto record = std::make_unique<RmRecord>(file_hdr_.record_size, slot_data);
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+
+    return record;
 }
 
 /**
@@ -38,7 +48,43 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
     // 4. 更新page_handle.page_hdr中的数据结构
     // 注意考虑插入一条记录后页面已满的情况，需要更新file_hdr_.first_free_page_no
 
-    return Rid{-1, -1};
+    // 1. 获取当前未满的page handle
+    RmPageHandle page_handle = create_page_handle();
+
+    // 2. 查找空闲槽位
+    int slot_no = Bitmap::first_bit(false, page_handle.bitmap, file_hdr_.num_records_per_page);
+    if (slot_no == -1) {
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        throw std::logic_error("No free slot found in page");
+    }
+
+    // 创建Rid用于加锁
+    Rid rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    // 加锁
+    if (context != nullptr) {
+        context->lock_mgr_->lock_IX_on_table(context->txn_, fd_);
+        context->lock_mgr_->lock_exclusive_on_record(context->txn_, rid, fd_);
+    }
+
+    // 3. 复制数据到槽位
+    char* slot = page_handle.get_slot(slot_no);
+    memcpy(slot, buf, file_hdr_.record_size);
+
+    // 4. 更新位图和记录数
+    Bitmap::set(page_handle.bitmap, slot_no);
+    page_handle.page_hdr->num_records++;
+
+    // 5. 检查页面是否变满
+    if (page_handle.page_hdr->num_records == file_hdr_.num_records_per_page) {
+        file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+        update_file_hdr(disk_manager_, fd_, file_hdr_);
+    }
+
+    // 6. 标记页面为脏并释放
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
+
+    return rid;
 }
 
 /**
@@ -47,7 +93,33 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
  * @param {char*} buf 要插入记录的数据
  */
 void RmFileHandle::insert_record(const Rid& rid, char* buf) {
-    
+    if(rid.page_no==file_hdr_.num_pages){
+        create_new_page_handle();
+    }
+
+    // 对于日志恢复的时候如果当前页面不存在，需要创建新的页面
+    RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+
+    // 检查槽位是否已被占用（用于重复插入检查）
+    bool exist = Bitmap::is_set(page_handle.bitmap, rid.slot_no);
+
+    // 复制数据到槽位
+    char* slot = page_handle.get_slot(rid.slot_no);
+    memcpy(slot, buf, file_hdr_.record_size);
+
+    // 更新位图，如果记录不存在才增加记录数
+    Bitmap::set(page_handle.bitmap, rid.slot_no);
+    if (!exist) {
+        page_handle.page_hdr->num_records++;
+    }
+
+    // 检查页面是否变满
+    if (!exist && page_handle.page_hdr->num_records == file_hdr_.num_records_per_page) {
+        file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+    }
+
+    // 标记页面为脏并释放
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**
@@ -56,10 +128,28 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
  * @param {Context*} context
  */
 void RmFileHandle::delete_record(const Rid& rid, Context* context) {
-    // Todo:
-    // 1. 获取指定记录所在的page handle
-    // 2. 更新page_handle.page_hdr中的数据结构
-    // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
+    RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+
+    // 关键修复：在删除前检查记录是否存在
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        throw RecordNotFoundError(rid.page_no, rid.slot_no);
+    }
+
+    // 关键修复：使用删除前的状态判断页面是否满
+    bool was_full = (page_handle.page_hdr->num_records == file_hdr_.num_records_per_page);
+
+    Bitmap::reset(page_handle.bitmap, rid.slot_no);
+    page_handle.page_hdr->num_records--;
+
+    // 页面从满变为不满时加入空闲链表
+    if (was_full) {
+        page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
+        file_hdr_.first_free_page_no = page_handle.page->get_page_id().page_no;
+        update_file_hdr(disk_manager_, fd_, file_hdr_);  // 立即更新文件头
+    }
+
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 
@@ -70,10 +160,15 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
  * @param {Context*} context
  */
 void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
-    // Todo:
-    // 1. 获取指定记录所在的page handle
-    // 2. 更新记录
+    RmPageHandle page_handle = fetch_page_handle(rid.page_no);
 
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        throw RecordNotFoundError(rid.page_no, rid.slot_no);
+    }
+
+    memcpy(page_handle.get_slot(rid.slot_no), buf, file_hdr_.record_size);
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**
@@ -85,11 +180,19 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
  * @return {RmPageHandle} 指定页面的句柄
  */
 RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
-    // Todo:
-    // 使用缓冲池获取指定页面，并生成page_handle返回给上层
-    // if page_no is invalid, throw PageNotExistError exception
+    // 检查页面号是否有效
+    if (page_no < 0 || page_no >= file_hdr_.num_pages) {
+        auto file_name = disk_manager_->get_file_name(fd_);
+        throw PageNotExistError(file_name, page_no);
+    }
 
-    return RmPageHandle(&file_hdr_, nullptr);
+    // 通过缓冲池获取页面
+    Page* page = buffer_pool_manager_->fetch_page({fd_, page_no});
+    if (page == nullptr) {
+        throw std::logic_error("All pages have been pinned");
+    }
+
+    return RmPageHandle(&file_hdr_, page);
 }
 
 /**
@@ -97,12 +200,31 @@ RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
  * @return {RmPageHandle} 新的PageHandle
  */
 RmPageHandle RmFileHandle::create_new_page_handle() {
-    // Todo:
-    // 1.使用缓冲池来创建一个新page
-    // 2.更新page handle中的相关信息
-    // 3.更新file_hdr_
+    // 1. 使用缓冲池来创建一个新page
+    PageId new_page_id = {fd_, INVALID_PAGE_ID};
+    Page* new_page = buffer_pool_manager_->new_page(&new_page_id);
+    if (new_page == nullptr) {
+        throw std::logic_error("All pages have been pinned");
+    }
 
-    return RmPageHandle(&file_hdr_, nullptr);
+    // 2. 初始化页面句柄
+    RmPageHandle new_page_handle(&file_hdr_, new_page);
+
+    // 3. 初始化页面头
+    new_page_handle.page_hdr->num_records = 0;
+    // 调用该函数的时候，应该是当前文件的所有空页都满了
+    assert(file_hdr_.first_free_page_no == RM_NO_PAGE);
+    new_page_handle.page_hdr->next_free_page_no = RM_NO_PAGE;
+
+    // 4. 初始化位图（全部设为0）
+    Bitmap::init(new_page_handle.bitmap, file_hdr_.bitmap_size);
+    memset(new_page_handle.bitmap, 0, file_hdr_.bitmap_size);
+
+    // 5. 更新文件头
+    file_hdr_.first_free_page_no = new_page_id.page_no;
+    file_hdr_.num_pages++;
+    update_file_hdr(disk_manager_, fd_, file_hdr_);
+    return new_page_handle;
 }
 
 /**
@@ -112,22 +234,16 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
  * @note pin the page, remember to unpin it outside!
  */
 RmPageHandle RmFileHandle::create_page_handle() {
-    // Todo:
-    // 1. 判断file_hdr_中是否还有空闲页
-    //     1.1 没有空闲页：使用缓冲池来创建一个新page；可直接调用create_new_page_handle()
-    //     1.2 有空闲页：直接获取第一个空闲页
-    // 2. 生成page handle并返回给上层
+    auto free_page_no = file_hdr_.first_free_page_no;
+    return free_page_no == RM_NO_PAGE ? create_new_page_handle() : fetch_page_handle(free_page_no);
 
-    return RmPageHandle(&file_hdr_, nullptr);
 }
 
 /**
  * @description: 当一个页面从没有空闲空间的状态变为有空闲空间状态时，更新文件头和页头中空闲页面相关的元数据
  */
 void RmFileHandle::release_page_handle(RmPageHandle&page_handle) {
-    // Todo:
-    // 当page从已满变成未满，考虑如何更新：
-    // 1. page_handle.page_hdr->next_free_page_no
-    // 2. file_hdr_.first_free_page_no
-    
+    page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
+    file_hdr_.first_free_page_no = page_handle.page->get_page_id().page_no;
+    update_file_hdr(disk_manager_, fd_, file_hdr_);
 }

@@ -129,6 +129,7 @@ void check_equal(const RmFileHandle *file_handle,
     // Test RM scan
     size_t num_records = 0;
     for (RmScan scan(file_handle); !scan.is_end(); scan.next()) {
+
         assert(mock.count(scan.rid()) > 0);
         auto rec = file_handle->get_record(scan.rid(), nullptr);
         assert(memcmp(rec->data, mock.at(scan.rid()).c_str(), file_handle->file_hdr_.record_size) == 0);
@@ -192,6 +193,7 @@ class BigStorageTest : public ::testing::Test {
 };
 
 TEST(LRUReplacerTest, SampleTest) {
+    std::cout<<"LRUReplacerTest 1"<<std::endl;
     LRUReplacer lru_replacer(7);
 
     // Scenario: unpin six elements, i.e. add them to the replacer.
@@ -229,6 +231,7 @@ TEST(LRUReplacerTest, SampleTest) {
     EXPECT_EQ(6, value);
     lru_replacer.victim(&value);
     EXPECT_EQ(4, value);
+    std::cout<<"LRUReplacerTest end"<<std::endl;
 }
 
 /** 注意：每个测试点只测试了单个文件！
@@ -283,21 +286,24 @@ class BufferPoolManagerTest : public ::testing::Test {
 TEST_F(BufferPoolManagerTest, SampleTest) {
     // create BufferPoolManager
     const size_t buffer_pool_size = 10;
+    std::cout<<"BufferPoolManager 1"<<std::endl;
     auto disk_manager = BufferPoolManagerTest::disk_manager_.get();
     auto bpm = std::make_unique<BufferPoolManager>(buffer_pool_size, disk_manager);
     // create tmp PageId
+    std::cout<<"BufferPoolManager 1.1"<<std::endl;
     int fd = BufferPoolManagerTest::fd_;
     PageId page_id_temp = {.fd = fd, .page_no = INVALID_PAGE_ID};
+    std::cout<<"BufferPoolManager 1.2"<<std::endl;
     auto *page0 = bpm->new_page(&page_id_temp);
-
+    std::cout<<"BufferPoolManager 2"<<std::endl;
     // Scenario: The buffer pool is empty. We should be able to create a new page.
     ASSERT_NE(nullptr, page0);
     EXPECT_EQ(0, page_id_temp.page_no);
-
+    std::cout<<"BufferPoolManager 3"<<std::endl;
     // Scenario: Once we have a page, we should be able to read and write content.
     snprintf(page0->get_data(), sizeof(page0->get_data()), "Hello");
     EXPECT_EQ(0, strcmp(page0->get_data(), "Hello"));
-
+    std::cout<<"BufferPoolManager 4"<<std::endl;
     // Scenario: We should be able to create new pages until we fill up the buffer pool.
     for (size_t i = 1; i < buffer_pool_size; ++i) {
         EXPECT_NE(nullptr, bpm->new_page(&page_id_temp));
@@ -428,6 +434,7 @@ TEST_F(BufferPoolManagerConcurrencyTest, ConcurrencyTest) {
 // TODO: fix detected memory leaks found by Google Test
 TEST(StorageTest, SimpleTest) {
     srand((unsigned)time(nullptr));
+    std::cout<<"StorageTest start"<<std::endl;
 
     /** Test disk_manager */
     std::vector<std::string> filenames(MAX_FILES);  // MAX_FILES=32
@@ -462,7 +469,7 @@ TEST(StorageTest, SimpleTest) {
 
         disk_manager->set_fd2pageno(fd, 0);  // diskmanager在fd对应的文件中从0开始分配page_no
     }
-
+    std::cout<<"StorageTest 1"<<std::endl;
     /** Test buffer_pool_manager*/
     int num_pages = 0;
     char init_buf[PAGE_SIZE];
@@ -488,8 +495,9 @@ TEST(StorageTest, SimpleTest) {
             check_cache(fd, page_no);  // 调用了fetch_page, unpin_page
         }
     }
+    std::cout<<"StorageTest 2"<<std::endl;
     check_cache_all();
-
+    std::cout<<"StorageTest 3"<<std::endl;
     assert(num_pages == TEST_BUFFER_POOL_SIZE);
 
     /** Test flush_all_pages() */
@@ -502,7 +510,7 @@ TEST(StorageTest, SimpleTest) {
         }
     }
     check_disk_all();
-
+    std::cout<<"StorageTest 4"<<std::endl;
     for (int r = 0; r < 10000; r++) {
         int fd = rand_fd();
         int page_no = rand() % MAX_PAGES;
@@ -543,7 +551,7 @@ TEST(StorageTest, SimpleTest) {
         check_cache(fd, page_no);
     }
     check_cache_all();
-
+    std::cout<<"StorageTest 5"<<std::endl;
     for (auto &entry : fd2name) {
         int fd = entry.first;
         buffer_pool_manager->flush_all_pages(fd);
@@ -552,7 +560,7 @@ TEST(StorageTest, SimpleTest) {
         }
     }
     check_disk_all();
-
+    std::cout<<"StorageTest 6"<<std::endl;
     // close and destroy files
     for (auto &entry : fd2name) {
         int fd = entry.first;
@@ -569,14 +577,15 @@ TEST(StorageTest, SimpleTest) {
 
 TEST(RecordManagerTest, SimpleTest) {
     srand((unsigned)time(nullptr));
-
+    std::cout<<"RecordManagerTest s"<<std::endl;
     // 创建RmManager类的对象rm_manager
     auto disk_manager = std::make_unique<DiskManager>();
+    std::cout<<"RecordManagerTest 1"<<std::endl;
     auto buffer_pool_manager = std::make_unique<BufferPoolManager>(BUFFER_POOL_SIZE, disk_manager.get());
     auto rm_manager = std::make_unique<RmManager>(disk_manager.get(), buffer_pool_manager.get());
-
+    std::cout<<"RecordManagerTest 2"<<std::endl;
     std::unordered_map<Rid, std::string, rid_hash_t, rid_equal_t> mock;
-
+    std::cout<<"RecordManagerTest 3"<<std::endl;
     std::string filename = "abc.txt";
 
     int record_size = 4 + rand() % 256;  // 元组大小随便设置，只要不超过RM_MAX_RECORD_SIZE
@@ -609,6 +618,7 @@ TEST(RecordManagerTest, SimpleTest) {
         rm_manager->destroy_file(filename);
     }
     // test pages
+    std::cout<<"RecordManagerTest 4"<<std::endl;
     rm_manager->create_file(filename, record_size);
     auto file_handle = rm_manager->open_file(filename);
 
@@ -616,6 +626,7 @@ TEST(RecordManagerTest, SimpleTest) {
     size_t add_cnt = 0;
     size_t upd_cnt = 0;
     size_t del_cnt = 0;
+    std::cout<<"RecordManagerTest 5"<<std::endl;
     for (int round = 0; round < 1000; round++) {
         double insert_prob = 1. - mock.size() / 250.;
         double dice = rand() * 1. / RAND_MAX;
@@ -626,6 +637,7 @@ TEST(RecordManagerTest, SimpleTest) {
             add_cnt++;
             //            std::cout << "insert " << rid << '\n'; // operator<<(cout,rid)
         } else {
+
             // update or erase random rid
             int rid_idx = rand() % mock.size();
             auto it = mock.begin();
