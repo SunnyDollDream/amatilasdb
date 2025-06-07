@@ -24,7 +24,7 @@ See the Mulan PSL v2 for more details. */
  * @return {bool} 返回是否为一个文件夹
  * @param {string&} db_name 数据库文件名称，与文件夹同名
  */
-bool SmManager::is_dir(const std::string& db_name) {
+bool SmManager::is_dir(const std::string &db_name) {
     struct stat st;
     return stat(db_name.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
@@ -33,7 +33,7 @@ bool SmManager::is_dir(const std::string& db_name) {
  * @description: 创建数据库，所有的数据库相关文件都放在数据库同名文件夹下
  * @param {string&} db_name 数据库名称
  */
-void SmManager::create_db(const std::string& db_name) {
+void SmManager::create_db(const std::string &db_name) {
     if (is_dir(db_name)) {
         throw DatabaseExistsError(db_name);
     }
@@ -70,7 +70,7 @@ void SmManager::create_db(const std::string& db_name) {
  * @description: 删除数据库，同时需要清空相关文件以及数据库同名文件夹
  * @param {string&} db_name 数据库名称，与文件夹同名
  */
-void SmManager::drop_db(const std::string& db_name) {
+void SmManager::drop_db(const std::string &db_name) {
     if (!is_dir(db_name)) {
         throw DatabaseNotFoundError(db_name);
     }
@@ -84,8 +84,28 @@ void SmManager::drop_db(const std::string& db_name) {
  * @description: 打开数据库，找到数据库对应的文件夹，并加载数据库元数据和相关文件
  * @param {string&} db_name 数据库名称，与文件夹同名
  */
-void SmManager::open_db(const std::string& db_name) {
-    
+void SmManager::open_db(const std::string &db_name) {
+    if (!is_dir(db_name)) {
+        throw DatabaseNotFoundError(db_name);
+    }
+    if (chdir(db_name.c_str()) < 0) {
+        throw UnixError();
+    }
+    // 加载元数据
+    std::ifstream ifs(DB_META_NAME);
+    ifs >> db_;
+
+    //打开表文件
+    for (auto &entry: db_.tabs_) {
+        auto &tab = entry.second;
+        fhs_.emplace(tab.name, rm_manager_->open_file(tab.name));
+        for (auto index: tab.indexes) {
+            ihs_.emplace(ix_manager_->get_index_name(tab.name, index.cols),
+                         ix_manager_->open_index(tab.name, index.cols));
+        }
+    }
+
+
 }
 
 /**
@@ -101,14 +121,48 @@ void SmManager::flush_meta() {
  * @description: 关闭数据库并把数据落盘
  */
 void SmManager::close_db() {
-    
+    //当前打开的数据库的名字
+    auto &db_name = db_.name_;
+    if (!is_dir(db_name))
+    {
+        throw DatabaseNotFoundError(db_name);
+    }
+    if (chdir(db_name.c_str()) < 0)
+    {
+        throw UnixError();
+    }
+
+    // 关闭所有文件句柄
+    for (auto &fh : fhs_) {
+        rm_manager_->close_file(fh.second.get());
+    }
+    for (auto &ih : ihs_) {
+        ix_manager_->close_index(ih.second.get());
+    }
+
+    // 刷盘
+    flush_meta();
+
+    // 清空句柄缓存
+    fhs_.clear();
+    ihs_.clear();
+
+    // 清零 db_
+    db_ = DbMeta();
+
+    // 回到根目录
+    if (chdir("..") < 0)
+    {
+        throw UnixError();
+    }
+
 }
 
 /**
  * @description: 显示所有的表,通过测试需要将其结果写入到output.txt,详情看题目文档
  * @param {Context*} context 
  */
-void SmManager::show_tables(Context* context) {
+void SmManager::show_tables(Context *context) {
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
     outfile << "| Tables |\n";
@@ -116,7 +170,7 @@ void SmManager::show_tables(Context* context) {
     printer.print_separator(context);
     printer.print_record({"Tables"}, context);
     printer.print_separator(context);
-    for (auto &entry : db_.tabs_) {
+    for (auto &entry: db_.tabs_) {
         auto &tab = entry.second;
         printer.print_record({tab.name}, context);
         outfile << "| " << tab.name << " |\n";
@@ -130,7 +184,7 @@ void SmManager::show_tables(Context* context) {
  * @param {string&} tab_name 表名称
  * @param {Context*} context 
  */
-void SmManager::desc_table(const std::string& tab_name, Context* context) {
+void SmManager::desc_table(const std::string &tab_name, Context *context) {
     TabMeta &tab = db_.get_table(tab_name);
 
     std::vector<std::string> captions = {"Field", "Type", "Index"};
@@ -140,7 +194,7 @@ void SmManager::desc_table(const std::string& tab_name, Context* context) {
     printer.print_record(captions, context);
     printer.print_separator(context);
     // Print fields
-    for (auto &col : tab.cols) {
+    for (auto &col: tab.cols) {
         std::vector<std::string> field_info = {col.name, coltype2str(col.type), col.index ? "YES" : "NO"};
         printer.print_record(field_info, context);
     }
@@ -154,7 +208,7 @@ void SmManager::desc_table(const std::string& tab_name, Context* context) {
  * @param {vector<ColDef>&} col_defs 表的字段
  * @param {Context*} context 
  */
-void SmManager::create_table(const std::string& tab_name, const std::vector<ColDef>& col_defs, Context* context) {
+void SmManager::create_table(const std::string &tab_name, const std::vector<ColDef> &col_defs, Context *context) {
     if (db_.is_table(tab_name)) {
         throw TableExistsError(tab_name);
     }
@@ -162,13 +216,13 @@ void SmManager::create_table(const std::string& tab_name, const std::vector<ColD
     int curr_offset = 0;
     TabMeta tab;
     tab.name = tab_name;
-    for (auto &col_def : col_defs) {
+    for (auto &col_def: col_defs) {
         ColMeta col = {.tab_name = tab_name,
-                       .name = col_def.name,
-                       .type = col_def.type,
-                       .len = col_def.len,
-                       .offset = curr_offset,
-                       .index = false};
+                .name = col_def.name,
+                .type = col_def.type,
+                .len = col_def.len,
+                .offset = curr_offset,
+                .index = false};
         curr_offset += col_def.len;
         tab.cols.push_back(col);
     }
@@ -187,8 +241,24 @@ void SmManager::create_table(const std::string& tab_name, const std::vector<ColD
  * @param {string&} tab_name 表的名称
  * @param {Context*} context
  */
-void SmManager::drop_table(const std::string& tab_name, Context* context) {
-    
+void SmManager::drop_table(const std::string &tab_name, Context *context) {
+   // table 是否存在
+    if (db_.is_table(tab_name)) {
+        throw TableExistsError(tab_name);
+    }
+
+    auto *filehandle = fhs_[tab_name].get();
+
+    //关闭并删除表的数据文件
+    rm_manager_->close_file(filehandle);
+    rm_manager_->destroy_file(tab_name);
+
+    //从数据库中包含的表删除
+    db_.tabs_.erase(tab_name);
+    //从当前打开的表中删除
+    fhs_.erase(tab_name);
+    //刷盘
+    flush_meta();
 }
 
 /**
@@ -197,8 +267,8 @@ void SmManager::drop_table(const std::string& tab_name, Context* context) {
  * @param {vector<string>&} col_names 索引包含的字段名称
  * @param {Context*} context
  */
-void SmManager::create_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
-    
+void SmManager::create_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context) {
+
 }
 
 /**
@@ -207,8 +277,8 @@ void SmManager::create_index(const std::string& tab_name, const std::vector<std:
  * @param {vector<string>&} col_names 索引包含的字段名称
  * @param {Context*} context
  */
-void SmManager::drop_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
-    
+void SmManager::drop_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context) {
+
 }
 
 /**
@@ -217,6 +287,6 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<std::s
  * @param {vector<ColMeta>&} 索引包含的字段元数据
  * @param {Context*} context
  */
-void SmManager::drop_index(const std::string& tab_name, const std::vector<ColMeta>& cols, Context* context) {
-    
+void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMeta> &cols, Context *context) {
+
 }
