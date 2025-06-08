@@ -85,29 +85,7 @@ void SmManager::drop_db(const std::string &db_name) {
  * @param {string&} db_name 数据库名称，与文件夹同名
  */
 void SmManager::open_db(const std::string &db_name) {
-//    if (!is_dir(db_name))
-//    {
-//        throw DatabaseNotFoundError(db_name);
-//    }
-//    if (chdir(db_name.c_str()) < 0)
-//    {
-//        throw UnixError();
-//    }
-//    // 加载元数据
-//    std::ifstream ifs(DB_META_NAME);
-//    ifs >> db_;
-//
-//    // 打开表文件
-//    for (auto &entry : db_.tabs_)
-//    {
-//        auto &tab = entry.second;
-//        fhs_.emplace(tab.name, rm_manager_->open_file(tab.name));
-//        for (auto index : tab.indexes)
-//        {
-//            ihs_.emplace(ix_manager_->get_index_name(tab.name, index.cols),
-//                         ix_manager_->open_index(tab.name, index.cols));
-//        }
-//    }
+
 
     if (!is_dir(db_name)) {
         throw DatabaseNotFoundError(db_name);
@@ -116,21 +94,21 @@ void SmManager::open_db(const std::string &db_name) {
     if (chdir(db_name.c_str()) < 0) {  // 进入名为db_name的目录
         throw UnixError();
     }
-    /**
-     * 读取DB_META文件
-     */
+
+    //读取DB_META文件
+
     std::ifstream ifs(DB_META_NAME);
     ifs >> db_;
     ifs.close();
 
-    /**
-     * 打开所有file_meta
-     */
+
+//     打开所有file_meta
+
     for (auto &[tab_name, tab_meta]: db_.tabs_) {
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
 
         for (auto index: tab_meta.indexes) {
-            // TODO 这里索引文件有毛病， 暂时先删除文件再重新创建文件
+            // -
             auto index_name = ix_manager_->get_index_name(tab_name, index.cols);
             ihs_.emplace(index_name, ix_manager_->open_index(tab_name, index.cols));
             drop_index(tab_name, index.cols, nullptr);  // 删除索引文件
@@ -158,54 +136,18 @@ void SmManager::flush_meta() {
  * @description: 关闭数据库并把数据落盘
  */
 void SmManager::close_db() {
-//    // 当前打开的数据库的名字
-//    auto &db_name = db_.name_;
-//    if (!is_dir(db_name))
-//    {
-//        throw DatabaseNotFoundError(db_name);
-//    }
-//    if (chdir(db_name.c_str()) < 0)
-//    {
-//        throw UnixError();
-//    }
-//
-//    // 关闭所有文件句柄
-//    for (auto &fh : fhs_)
-//    {
-//        rm_manager_->close_file(fh.second.get());
-//    }
-//    for (auto &ih : ihs_)
-//    {
-//        ix_manager_->close_index(ih.second.get());
-//    }
-//
-//    // 刷盘
-//    flush_meta();
-//
-//    // 清空句柄缓存
-//    fhs_.clear();
-//    ihs_.clear();
-//
-//    // 清零 db_
-//    db_ = DbMeta();
-//
-//    // 回到根目录
-//    if (chdir("..") < 0)
-//    {
-//        throw UnixError();
-//    }
 
-    // 1. 遍历fhs_, flush所有文件的页, fhs_ 清空
+    // 遍历fhs_, flush所有文件的页, fhs_ 清空
     for (auto &fh: fhs_) {
         [[maybe_unused]] int fd = fh.second->GetFd();
         rm_manager_->close_file(fh.second.get());
     }
-    // 2. 处理 fhs_, ihs_ 清空
+
     fhs_.clear();
     ihs_.clear();
-    // 3. db_ 调用flush_meta()数据库元数据文件(db.meta), 清零 db_
+    //清零 db_
     flush_meta();
-    // 4. 回到根目录
+    //回到根目录
     if (chdir("..") < 0) {
         throw UnixError();
     }
@@ -296,56 +238,26 @@ void SmManager::create_table(const std::string &tab_name, const std::vector<ColD
  */
 void SmManager::drop_table(const std::string &tab_name, Context *context) {
 
-//    // 1. 检查表是否存在。如果不存在，抛出异常
-//    if (!db_.is_table(tab_name))
-//    {
-//        throw TableNotFoundError(tab_name);
-//    }
-//
-//    // 获取表的元数据
-//    TabMeta &tab = db_.get_table(tab_name);
-//
-//
-//
-//    // 从文件句柄缓存中查找并关闭表文件（如果已打开）
-//    if (fhs_.count(tab_name))
-//    {
-//        rm_manager_->close_file(fhs_.at(tab_name).get());
-//        // 从打开的文件句柄中移除
-//        fhs_.erase(tab_name);
-//    }
-//
-//    // 删除表的数据文件
-//    rm_manager_->destroy_file(tab_name);
-//
-//    // 从数据库元数据中删除表
-//    db_.tabs_.erase(tab_name);
-//
-//    // 将更新后的元数据刷回磁盘
-//    flush_meta();
 
-
-    // 1. 检查tab_name 是否存在
-    // 2. 删除表文件， 删除db_元素据中中table_meta, unpin表中所有的page
-    // 3. flush_meta
-    // 4. 删除fh_ is_ 中对应的指针
-    // TODO context
-
+    //检查表是否存在
     if (!db_.is_table(tab_name)) {
         throw TableNotFoundError(tab_name);
     }
 
+    //删除表文件， 还由table_meta, page
     auto *filehandle = fhs_[tab_name].get();
     // for (auto i = 0; i < filehandle->get_file_hdr().num_pages; i++) {
     //   assert(!buffer_pool_manager_->unpin_page({filehandle->GetFd(), i}, false));
     //   buffer_pool_manager_->delete_page({filehandle->GetFd(), i});
     // }
 
+
     rm_manager_->close_file(filehandle);
     rm_manager_->destroy_file(tab_name);
 
     db_.tabs_.erase(tab_name);
     fhs_.erase(tab_name);
+    //刷盘
     flush_meta();
 
 }
