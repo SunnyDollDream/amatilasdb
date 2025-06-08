@@ -250,7 +250,7 @@ void SmManager::drop_table(const std::string &tab_name, Context *context) {
     //   assert(!buffer_pool_manager_->unpin_page({filehandle->GetFd(), i}, false));
     //   buffer_pool_manager_->delete_page({filehandle->GetFd(), i});
     // }
-
+//
 
     rm_manager_->close_file(filehandle);
     rm_manager_->destroy_file(tab_name);
