@@ -265,45 +265,27 @@ void SmManager::create_table(const std::string &tab_name, const std::vector<ColD
  */
 void SmManager::drop_table(const std::string &tab_name, Context *context)
 {
-    // 1. 检查表是否存在。如果不存在，抛出异常
-    if (!db_.is_table(tab_name))
-    {
+    // 1. 检查tab_name 是否存在
+    // 2. 删除表文件， 删除db_元素据中中table_meta, unpin表中所有的page
+    // 3. flush_meta
+    // 4. 删除fh_ is_ 中对应的指针
+    // TODO context
+
+    if (!db_.is_table(tab_name)) {
         throw TableNotFoundError(tab_name);
     }
 
-    // 获取表的元数据
-    TabMeta &tab = db_.get_table(tab_name);
+    auto *filehandle = fhs_[tab_name].get();
+    // for (auto i = 0; i < filehandle->get_file_hdr().num_pages; i++) {
+    //   assert(!buffer_pool_manager_->unpin_page({filehandle->GetFd(), i}, false));
+    //   buffer_pool_manager_->delete_page({filehandle->GetFd(), i});
+    // }
 
-    // 3. 删除表上的所有索引。这是必须的，以保证数据一致性。
-    for (auto &index : tab.indexes)
-    {
-        auto index_name = ix_manager_->get_index_name(tab_name, index.cols);
-        // 如果索引当前是打开的，需要先关闭它
-        if (ihs_.count(index_name))
-        {
-            ix_manager_->close_index(ihs_.at(index_name).get());
-            // 从打开的索引句柄map中移除
-            ihs_.erase(index_name);
-        }
-        // 删除索引文件
-        ix_manager_->destroy_index(tab_name, index.cols);
-    }
-
-    // 从文件句柄缓存中查找并关闭表文件（如果已打开）
-    if (fhs_.count(tab_name))
-    {
-        rm_manager_->close_file(fhs_.at(tab_name).get());
-        // 从打开的文件句柄中移除
-        fhs_.erase(tab_name);
-    }
-
-    // 删除表的数据文件
+    rm_manager_->close_file(filehandle);
     rm_manager_->destroy_file(tab_name);
 
-    // 从数据库元数据中删除表
     db_.tabs_.erase(tab_name);
-
-    // 将更新后的元数据刷回磁盘
+    fhs_.erase(tab_name);
     flush_meta();
 }
 
