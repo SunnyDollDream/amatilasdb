@@ -95,6 +95,30 @@ void SmManager::drop_db(const std::string &db_name)
  */
 void SmManager::open_db(const std::string &db_name)
 {
+//    if (!is_dir(db_name))
+//    {
+//        throw DatabaseNotFoundError(db_name);
+//    }
+//    if (chdir(db_name.c_str()) < 0)
+//    {
+//        throw UnixError();
+//    }
+//    // 加载元数据
+//    std::ifstream ifs(DB_META_NAME);
+//    ifs >> db_;
+//
+//    // 打开表文件
+//    for (auto &entry : db_.tabs_)
+//    {
+//        auto &tab = entry.second;
+//        fhs_.emplace(tab.name, rm_manager_->open_file(tab.name));
+//        for (auto index : tab.indexes)
+//        {
+//            ihs_.emplace(ix_manager_->get_index_name(tab.name, index.cols),
+//                         ix_manager_->open_index(tab.name, index.cols));
+//        }
+//    }
+
     if (!is_dir(db_name))
     {
         throw DatabaseNotFoundError(db_name);
@@ -118,6 +142,8 @@ void SmManager::open_db(const std::string &db_name)
                          ix_manager_->open_index(tab.name, index.cols));
         }
     }
+
+
 }
 
 /**
@@ -135,6 +161,43 @@ void SmManager::flush_meta()
  */
 void SmManager::close_db()
 {
+//    // 当前打开的数据库的名字
+//    auto &db_name = db_.name_;
+//    if (!is_dir(db_name))
+//    {
+//        throw DatabaseNotFoundError(db_name);
+//    }
+//    if (chdir(db_name.c_str()) < 0)
+//    {
+//        throw UnixError();
+//    }
+//
+//    // 关闭所有文件句柄
+//    for (auto &fh : fhs_)
+//    {
+//        rm_manager_->close_file(fh.second.get());
+//    }
+//    for (auto &ih : ihs_)
+//    {
+//        ix_manager_->close_index(ih.second.get());
+//    }
+//
+//    // 刷盘
+//    flush_meta();
+//
+//    // 清空句柄缓存
+//    fhs_.clear();
+//    ihs_.clear();
+//
+//    // 清零 db_
+//    db_ = DbMeta();
+//
+//    // 回到根目录
+//    if (chdir("..") < 0)
+//    {
+//        throw UnixError();
+//    }
+
     // 当前打开的数据库的名字
     auto &db_name = db_.name_;
     if (!is_dir(db_name))
@@ -265,6 +328,7 @@ void SmManager::create_table(const std::string &tab_name, const std::vector<ColD
  */
 void SmManager::drop_table(const std::string &tab_name, Context *context)
 {
+
     // 1. 检查tab_name 是否存在
     // 2. 删除表文件， 删除db_元素据中中table_meta, unpin表中所有的page
     // 3. flush_meta
@@ -287,6 +351,36 @@ void SmManager::drop_table(const std::string &tab_name, Context *context)
     db_.tabs_.erase(tab_name);
     fhs_.erase(tab_name);
     flush_meta();
+
+
+//    // 1. 检查表是否存在。如果不存在，抛出异常
+//    if (!db_.is_table(tab_name))
+//    {
+//        throw TableNotFoundError(tab_name);
+//    }
+//
+//    // 获取表的元数据
+//    TabMeta &tab = db_.get_table(tab_name);
+//
+//
+//
+//    // 从文件句柄缓存中查找并关闭表文件（如果已打开）
+//    if (fhs_.count(tab_name))
+//    {
+//        rm_manager_->close_file(fhs_.at(tab_name).get());
+//        // 从打开的文件句柄中移除
+//        fhs_.erase(tab_name);
+//    }
+//
+//    // 删除表的数据文件
+//    rm_manager_->destroy_file(tab_name);
+//
+//    // 从数据库元数据中删除表
+//    db_.tabs_.erase(tab_name);
+//
+//    // 将更新后的元数据刷回磁盘
+//    flush_meta();
+
 }
 
 /**
