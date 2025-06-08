@@ -265,7 +265,7 @@ void SmManager::create_table(const std::string &tab_name, const std::vector<ColD
  */
 void SmManager::drop_table(const std::string &tab_name, Context *context)
 {
-    // 首先检查表是否存在，如果不存在，则抛出异常
+    // 1. 检查表是否存在。如果不存在，抛出异常
     if (!db_.is_table(tab_name))
     {
         throw TableNotFoundError(tab_name);
@@ -274,20 +274,20 @@ void SmManager::drop_table(const std::string &tab_name, Context *context)
     // 获取表的元数据
     TabMeta &tab = db_.get_table(tab_name);
 
-    // // 删除与该表关联的所有索引
-    // for (auto &index : tab.indexes)
-    // {
-    //     auto index_name = ix_manager_->get_index_name(tab_name, index.cols);
-    //     // 如果索引是打开的，需要先关闭
-    //     if (ihs_.count(index_name))
-    //     {
-    //         ix_manager_->close_index(ihs_.at(index_name).get());
-    //         // 从打开的索引句柄中移除
-    //         ihs_.erase(index_name);
-    //     }
-    //     // 删除索引文件
-    //     ix_manager_->destroy_index(tab_name, index.cols);
-    // }
+    // 3. 删除表上的所有索引。这是必须的，以保证数据一致性。
+    for (auto &index : tab.indexes)
+    {
+        auto index_name = ix_manager_->get_index_name(tab_name, index.cols);
+        // 如果索引当前是打开的，需要先关闭它
+        if (ihs_.count(index_name))
+        {
+            ix_manager_->close_index(ihs_.at(index_name).get());
+            // 从打开的索引句柄map中移除
+            ihs_.erase(index_name);
+        }
+        // 删除索引文件
+        ix_manager_->destroy_index(tab_name, index.cols);
+    }
 
     // 从文件句柄缓存中查找并关闭表文件（如果已打开）
     if (fhs_.count(tab_name))
