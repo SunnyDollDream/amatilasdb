@@ -239,27 +239,49 @@ void SmManager::create_table(const std::string &tab_name, const std::vector<ColD
 void SmManager::drop_table(const std::string &tab_name, Context *context) {
 
 
-    //检查表是否存在
-    if (!db_.is_table(tab_name)) {
+//    //检查表是否存在
+//    if (!db_.is_table(tab_name)) {
+//        throw TableNotFoundError(tab_name);
+//    }
+//
+//    //删除表文件， 还由table_meta, page
+//    auto *filehandle = fhs_[tab_name].get();
+//    // for (auto i = 0; i < filehandle->get_file_hdr().num_pages; i++) {
+//    //   assert(!buffer_pool_manager_->unpin_page({filehandle->GetFd(), i}, false));
+//    //   buffer_pool_manager_->delete_page({filehandle->GetFd(), i});
+//    // }
+////
+//
+//    rm_manager_->close_file(filehandle);
+//    rm_manager_->destroy_file(tab_name);
+//
+//    db_.tabs_.erase(tab_name);
+//    fhs_.erase(tab_name);
+//    //刷盘
+//    flush_meta();
+
+    if (!db_.is_table(tab_name))
+    {
         throw TableNotFoundError(tab_name);
     }
 
-    //删除表文件， 还由table_meta, page
-    auto *filehandle = fhs_[tab_name].get();
-    // for (auto i = 0; i < filehandle->get_file_hdr().num_pages; i++) {
-    //   assert(!buffer_pool_manager_->unpin_page({filehandle->GetFd(), i}, false));
-    //   buffer_pool_manager_->delete_page({filehandle->GetFd(), i});
-    // }
-//
+    auto &tab = db_.tabs_.at(tab_name);
+    // Drop indices
+    for (auto &index : tab.indexes)
+    {
+        drop_index(tab_name, index.cols, context);
+    }
+    tab.indexes.clear();
+    // Drop table from database
+    db_.tabs_.erase(tab_name);
 
-    rm_manager_->close_file(filehandle);
+    // Drop file
+    rm_manager_->close_file(fhs_.at(tab_name).get());
     rm_manager_->destroy_file(tab_name);
 
-    db_.tabs_.erase(tab_name);
+    // Drop record file handler data
     fhs_.erase(tab_name);
-    //刷盘
     flush_meta();
-
 }
 
 /**
