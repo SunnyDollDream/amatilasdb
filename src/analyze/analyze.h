@@ -56,5 +56,12 @@ private:
     void check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds);
     Value convert_sv_value(const std::shared_ptr<ast::Value> &sv_val);
     CompOp convert_sv_comp_op(ast::SvCompOp op);
+
+
+    //2t检查表是否存在
+    void check_table_exist(const std::vector<std::string> tabs);
+
+    //2t判断是否为整数
+    bool is_float_integer(float value);
 };
 

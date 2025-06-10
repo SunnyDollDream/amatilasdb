@@ -155,6 +155,10 @@ struct SetClause : public TreeNode {
     std::string col_name;
     std::shared_ptr<Value> val;
 
+    //add
+    bool is_add;
+
+
     SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
             col_name(std::move(col_name_)), val(std::move(val_)) {}
 };

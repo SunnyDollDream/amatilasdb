@@ -37,6 +37,30 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
+
+        //获取表级排它锁
+        context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd());
+        for (auto &rid: rids_) {
+            auto pos = fh_->get_record(rid, context_);
+            auto &rec = *pos;
+
+            // Delete related indices
+            for(auto& index :tab_.indexes){
+                auto &index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols));
+                char key[index.col_tot_len];
+                int offset = 0;
+                for(size_t j = 0; j < index.col_num; j++){
+                    memcpy(key + offset, rec.data + index.cols.at(j).offset, index.cols.at(j).len);
+                    offset += index.cols.at(j).len;
+                }
+                index_handle->delete_entry(key,context_->txn_);
+            }
+            // Delete record
+            fh_->delete_record(rid, context_);
+
+
+        }
+
         return nullptr;
     }
 

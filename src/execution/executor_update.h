@@ -9,6 +9,7 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #pragma once
+
 #include "execution_defs.h"
 #include "execution_manager.h"
 #include "executor_abstract.h"
@@ -16,7 +17,7 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm.h"
 
 class UpdateExecutor : public AbstractExecutor {
-   private:
+private:
     TabMeta tab_;
     std::vector<Condition> conds_;
     RmFileHandle *fh_;
@@ -25,7 +26,7 @@ class UpdateExecutor : public AbstractExecutor {
     std::vector<SetClause> set_clauses_;
     SmManager *sm_manager_;
 
-   public:
+public:
     UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
@@ -37,10 +38,119 @@ class UpdateExecutor : public AbstractExecutor {
         rids_ = rids;
         context_ = context;
     }
+
     std::unique_ptr<RmRecord> Next() override {
-        
+
+//        // 类似于Delete，一方面更新fh_，update_record
+//        // 另一方面从每个索引里(检查是否由setClause,)delete then insert
+//        // 1. 从TabMeta tab_获取所有的索引列，从sm_manager_拿到所有的索引句柄
+//        int ih_num = tab_.indexes.size();
+//        std::vector<IxIndexHandle *> ihs(ih_num);
+//        for (int i = 0; i < ih_num; i++) {
+//            ihs[i] = (sm_manager_->ihs_.at(
+//                    sm_manager_->get_ix_manager()->get_index_name(tab_name_, tab_.indexes[i].cols))).get();
+//        }
+//        // 2. 遍历rid
+//        int rid_num = rids_.size();
+//        for (int i = 0; i < rid_num; i++) {
+//            auto rec = fh_->get_record(rids_[i], context_);
+//            RmRecord updated_rec = RmRecord(rec->size);         // lab4
+//            memcpy(updated_rec.data, rec->data, rec->size);       // lab4
+//            // 2.1 算新的data
+//            int set_num = set_clauses_.size();
+//            char *new_data = new char[rec->size + 1];
+//            memset(new_data, 0, rec->size + 1);
+//            memcpy(new_data, rec->data, rec->size + 1);
+//            for (int k = 0; k < set_num; k++) {
+//                std::string cur_col = set_clauses_[k].lhs.col_name;
+//                auto col_meta_ptr = tab_.get_col(cur_col);
+//
+//                if (set_clauses_[k].rhs.raw) {
+//                    memcpy(new_data + col_meta_ptr->offset, set_clauses_[k].rhs.raw->data, col_meta_ptr->len);
+//                }
+//
+//            }
+//            // 2.2 更新索引项
+//            for (int j = 0; j < ih_num; j++) {
+//                IndexMeta index_meta = tab_.indexes[j];
+//                // 按顺序拼接多级索引各个列的值，得到key
+//                char *key = new char[index_meta.col_tot_len + 1];
+//                char *newkey = new char[index_meta.col_tot_len + 1];
+//                key[0] = '\0';
+//                newkey[0] = '\0';
+//                int curlen = 0;
+//                for (int k = 0; k < index_meta.col_num; k++) {
+//                    // strncat(key,rec->data+index_meta.cols[k].offset,index_meta.cols[k].len);
+//                    memcpy(key + curlen, rec->data + index_meta.cols[k].offset, index_meta.cols[k].len);
+//                    // strncat(newkey,new_data+index_meta.cols[k].offset,index_meta.cols[k].len);
+//                    memcpy(newkey + curlen, new_data + index_meta.cols[k].offset, index_meta.cols[k].len);
+//                    curlen += index_meta.cols[k].len;
+//                    key[curlen] = '\0';
+//                    newkey[curlen] = '\0';
+//                }
+//                // 调用delete_entry删除该key
+//                ihs[j]->delete_entry(key, context_->txn_);
+//                ihs[j]->insert_entry(newkey, rids_[i], context_->txn_);
+//            }
+//            // 2.3 写新data
+//            // TODO 这里锁可能也有点问题
+//            fh_->update_record(rids_[i], new_data, context_);
+//
+//            // lab4 modify write_set
+//            WriteRecord *write_rec = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rids_[i], updated_rec);
+//            context_->txn_->append_write_record(write_rec);
+//        }
+//        // TODO: return what
+//        return nullptr;
+
+        // 类型检查与转换（保留基础类型校验）
+        for (auto &set_clause: set_clauses_) {
+            auto lhs_col = tab_.get_col(set_clause.lhs.col_name);
+            if (lhs_col->type == TYPE_FLOAT && set_clause.rhs.type == TYPE_INT) {
+                set_clause.rhs.type = TYPE_FLOAT;
+                set_clause.rhs.float_val = (float) set_clause.rhs.int_val;
+            } else if (lhs_col->type != set_clause.rhs.type) {
+                throw IncompatibleTypeError(coltype2str(lhs_col->type), coltype2str(set_clause.rhs.type));
+            }
+            if (!set_clause.is_add) {
+                set_clause.rhs.init_raw(lhs_col->len);
+            }
+        }
+
+        for (auto &rid: rids_) {
+            auto rec = fh_->get_record(rid, context_);
+            // 生成新记录（保留字段更新逻辑）
+            for (auto &set: set_clauses_) {
+                auto col = tab_.get_col(set.lhs.col_name);
+                if (!set.is_add) {
+                    memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
+                } else {
+                    std::shared_ptr<RmRecord> raw = std::make_shared<RmRecord>(col->len);
+                    if (set.rhs.type == TYPE_INT) {
+                        *(int *) (raw->data) = *reinterpret_cast<int *>(rec->data + col->offset) + set.rhs.int_val;
+                    } else if (set.rhs.type == TYPE_FLOAT) {
+                        *(float *) (raw->data) =
+                                *reinterpret_cast<float *>(rec->data + col->offset) + set.rhs.float_val;
+                    }
+                    memcpy(rec->data + col->offset, raw->data, col->len);
+                }
+            }
+
+            // 更新记录（仅保留基础数据写入）
+            fh_->update_record(rid, rec->data, context_);
+        }
+
         return nullptr;
     }
+
+
+//    ColMeta get_col_offset(const TabCol &target) override {
+//        auto pos = get_col(cols(), target);
+//        return *pos;
+//    }
+//
+//    const std::vector<ColMeta> &cols() const override {
+//        return tab_.cols; }
 
     Rid &rid() override { return _abstract_rid; }
 };

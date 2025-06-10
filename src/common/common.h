@@ -38,6 +38,14 @@ struct Value {
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 
+    //t2拿float部分
+    float get_float() const {
+        if (type != TYPE_FLOAT) {
+            throw InternalError("Value type is not FLOAT");
+        }
+        return float_val;
+    }
+
     void set_int(int int_val_) {
         type = TYPE_INT;
         int_val = int_val_;
@@ -85,4 +93,6 @@ struct Condition {
 struct SetClause {
     TabCol lhs;
     Value rhs;
+
+    bool is_add;
 };
