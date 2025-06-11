@@ -262,6 +262,29 @@ void SmManager::drop_table(const std::string &tab_name, Context *context) {
     fhs_.erase(tab_name);
 }
 
+// show index
+void SmManager::show_indexs(const std::string &tab_name, Context *context){
+    auto &tab = db_.get_table(tab_name);
+    std::fstream outfile;
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+    RecordPrinter printer(1);
+    printer.print_separator(context);
+    printer.print_record({"index"}, context);
+    printer.print_separator(context);
+    for (auto &index : tab.indexes) {
+        std::string tmp = "| " + tab_name + " | unique | (";
+        for (size_t i = 0; i < index.cols.size(); i++) {
+            if (i) tmp += "," ;
+            tmp += index.cols[i].name;
+        }
+        tmp += ") |\n";
+        outfile << tmp;
+        printer.print_record({ix_manager_->get_index_name(tab_name, index.cols)}, context);
+    }
+    printer.print_separator(context);
+    outfile.close();
+}
+
 /**
  * @description: 创建索引
  * @param {string&} tab_name 表的名称
@@ -270,7 +293,7 @@ void SmManager::drop_table(const std::string &tab_name, Context *context) {
  */
 void SmManager::create_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
     TabMeta& tab_meta = db_.get_table(tab_name);
-    context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
+    if (context != nullptr) context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
     if(tab_meta.is_index(col_names))
         throw IndexExistsError(tab_name,col_names);
     std::vector<ColMeta> index_cols;
@@ -312,7 +335,9 @@ void SmManager::create_index(const std::string& tab_name, const std::vector<std:
  * @param {Context*} context
  */
 void SmManager::drop_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
-    context->lock_mgr_->lock_shared_on_table(context == nullptr ? nullptr : context->txn_, fhs_[tab_name]->GetFd());
+    if (context != nullptr){
+        context->lock_mgr_->lock_shared_on_table(context == nullptr ? nullptr : context->txn_, fhs_[tab_name]->GetFd());
+    }
     if (!ix_manager_->exists(tab_name, col_names)) {
         throw IndexExistsError(tab_name, col_names);
     }
