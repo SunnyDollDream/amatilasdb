@@ -48,48 +48,50 @@ public:
         fed_conds_ = conds_;
     }
 
+
+    //2t
+    // 检查所有条件是否满足
     bool check_cons(const std::vector<Condition> &conds, const RmRecord *record, const std::vector<ColMeta> &cols_meta)
     {
-        for (auto &cond : conds)
+        for (const auto &cond : conds)
         {
             if (!check_con(cond, record, cols_meta))
-            {
                 return false;
-            }
         }
         return true;
     }
-    /**
-     * @brief 检查元组是否满足条件
-     */
+
+    // 检查单个条件是否满足
     bool check_con(const Condition &cond, const RmRecord *record, const std::vector<ColMeta> &cols_meta)
     {
-        auto lhs_col = get_col(cols_meta, cond.lhs_col);
-        char *lhs_data = record->data + lhs_col->offset;
-        char *rhs_data = nullptr;
-        ColType rhs_type;
+        auto left_col = get_col(cols_meta, cond.lhs_col);
+        char *left_data = record->data + left_col->offset;
+        char *right_data;
+        ColType data_type;
+
         if (cond.is_rhs_val)
         {
-            rhs_type = cond.rhs_val.type;
-            rhs_data = cond.rhs_val.raw->data;
+            right_data = cond.rhs_val.raw->data;
+            data_type = cond.rhs_val.type;
         }
         else
         {
-            auto rhs_col = get_col(cols_meta, cond.rhs_col);
-            rhs_type = rhs_col->type;
-            rhs_data = record->data + rhs_col->offset;
+            auto right_col = get_col(cols_meta, cond.rhs_col);
+            right_data = record->data + right_col->offset;
+            data_type = right_col->type;
         }
-        ColType lhs_type = lhs_col->type;
-        ColType rhs_col_type = rhs_type;
-        char lhs_copy[lhs_col->len];
-        char rhs_copy[lhs_col->len];
-        memcpy(lhs_copy, lhs_data, lhs_col->len);
-        memcpy(rhs_copy, rhs_data, lhs_col->len);
-        if (lhs_type != rhs_col_type)
+
+        char left_copy[left_col->len];
+        char right_copy[left_col->len];
+        memcpy(left_copy, left_data, left_col->len);
+        memcpy(right_copy, right_data, left_col->len);
+
+        if (left_col->type != data_type)
         {
-            throw IncompatibleTypeError(coltype2str(lhs_type), coltype2str(rhs_type));
+            throw IncompatibleTypeError(coltype2str(left_col->type), coltype2str(data_type));
         }
-        int cmp = ix_compare(lhs_copy, rhs_copy, rhs_type, lhs_col->len);
+
+        int cmp = ix_compare(left_copy, right_copy, data_type, left_col->len);
         switch (cond.op)
         {
         case OP_EQ:
@@ -98,120 +100,26 @@ public:
             return cmp != 0;
         case OP_LT:
             return cmp < 0;
-        case OP_LE:
-            return cmp <= 0;
         case OP_GT:
             return cmp > 0;
+        case OP_LE:
+            return cmp <= 0;
         case OP_GE:
             return cmp >= 0;
         default:
-            throw InternalError("Unknown op");
+            throw InternalError("未知操作符");
         }
     }
 
-    bool check_conds(RmRecord *record_ptr)
-    {
-        int len = fed_conds_.size();
-        if (len == 0)
-            return true;
-        bool found = check_cond(fed_conds_[0], record_ptr);
-        for (int i = 1; i < len; i++)
-        {
-            found &= check_cond(fed_conds_[i], record_ptr);
-            if (!found)
-                return false;
-        }
-        return found;
-    }
-    bool check_cond(Condition cond_, RmRecord *cur_record_ptr)
-    {
-        // 1. 获取被比较的左列值
-        auto left_col_it = get_col(cols_, cond_.lhs_col);
-        char *left_val = cur_record_ptr->data + left_col_it->offset;
-        int len = left_col_it->len;
-        // 2. 检查右列是否是常值，并获取相应的列值/常值
-        char *right_val;
-        ColType col_type;
-        if (cond_.is_rhs_val)
-        {
-            // 常值
-            Value right_value = cond_.rhs_val;
-            right_val = right_value.raw->data;
-            col_type = right_value.type;
-        }
-        else
-        {
-            // 同左值
-            auto right_col_it = get_col(cols_, cond_.rhs_col);
-            right_val = cur_record_ptr->data + right_col_it->offset;
-            col_type = right_col_it->type;
-        }
-        // 3. 根据比较条件判断true false
-        int cmp = ix_compare(left_val, right_val, col_type, len);
-        bool found;
-        switch (cond_.op)
-        {
-        // OP_EQ, OP_NE, OP_LT, OP_GT, OP_LE, OP_GE
-        case OP_EQ:
-        {
-            found = (cmp == 0);
-            break;
-        }
-        case OP_NE:
-        {
-            found = (cmp != 0);
-            break;
-        }
-        case OP_LT:
-        {
-            found = (cmp == -1);
-            break;
-        }
-        case OP_GT:
-        {
-            found = (cmp == 1);
-            break;
-        }
-        case OP_LE:
-        {
-            found = (cmp != 1);
-            break;
-        }
-        case OP_GE:
-        {
-            found = (cmp != -1);
-            break;
-        }
-        }
-        return found;
-    }
     void beginTuple() override
     {
-        //        // 初始化的时候scan会指向第一个有值的
-        //        scan_ = std::make_unique<RmScan>(fh_);
-        //        // 手动让scan指向第一个符合条件的
-        //        if(scan_->is_end()){
-        //            return;
-        //        }
-        //        // TODO: 如果表是空着的，外层直接Next()可能会出事
-        //        for(;!scan_->is_end();scan_->next()){
-        //            rid_ = scan_->rid();
-        //            auto cur_record_ptr = fh_->get_record(rid_,context_);
-        //            if(check_conds(cur_record_ptr.get())){
-        //                break;
-        //            }
-        //        }
-        //        return;
-        // 获取表级共享锁
-        // context_->lock_mgr_->lock_shared_on_table(context_->txn_, fh_->GetFd());
         scan_ = std::make_unique<RmScan>(fh_);
-        while (!(scan_->is_end()))
+        while (!scan_->is_end())
         {
-            rid_ = scan_->rid();
-            auto rec = fh_->get_record(rid_, context_);
+            auto rec = fh_->get_record(scan_->rid(), context_);
             if (check_cons(fed_conds_, rec.get(), cols_))
             {
-                context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
+                rid_ = scan_->rid();
                 break;
             }
             scan_->next();
@@ -221,40 +129,38 @@ public:
     void nextTuple() override
     {
         scan_->next();
-        while (!(scan_->is_end()))
+        while (!scan_->is_end())
         {
-            rid_ = scan_->rid();
-            auto rec = fh_->get_record(rid_, context_);
+            auto rec = fh_->get_record(scan_->rid(), context_);
             if (check_cons(fed_conds_, rec.get(), cols_))
             {
-                context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
+                rid_ = scan_->rid();
                 break;
             }
             scan_->next();
         }
     }
 
-    static void getColVal_(const std::unique_ptr<RmRecord> &rec, Value &cond_val, const ColMeta &col_meta)
+    std::unique_ptr<RmRecord> Next() override
     {
-        switch (col_meta.type)
-        {
-        case TYPE_INT:
-            cond_val.set_int(*(int *)(rec->data + col_meta.offset));
-            break;
-        case TYPE_FLOAT:
-            cond_val.set_float(*(float *)(rec->data + col_meta.offset));
-            break;
-        case TYPE_STRING:
-            cond_val.set_str(std::string(rec->data + col_meta.offset, col_meta.len));
-            break;
-        default:
-            break;
-        }
+        return fh_->get_record(rid_, context_);
     }
 
-    [[nodiscard]] const std::vector<ColMeta> &cols() const override
+    size_t tupleLen() const override
     {
-        return cols_;
+        return len_;
+    }
+
+    const std::vector<ColMeta> &cols() const override { return cols_; }
+
+    std::string getType() override
+    {
+        return "SeqScanExecutor";
+    }
+
+    bool is_end() const override
+    {
+        return scan_->is_end();
     }
 
     ColMeta get_col_offset(const TabCol &target) override
@@ -262,21 +168,6 @@ public:
         auto pos = get_col(cols(), target);
 
         return *pos;
-    }
-
-    // 实现父类纯虚函数返回记录长度
-    size_t tupleLen() const override { return len_; }
-
-    [[nodiscard]] bool is_end() const override
-    {
-        return scan_->is_end();
-    }
-
-    std::string getType() override { return "SeqScanExecutor"; }
-
-    std::unique_ptr<RmRecord> Next() override
-    {
-        return fh_->get_record(rid_, context_);
     }
 
     Rid &rid() override { return rid_; }

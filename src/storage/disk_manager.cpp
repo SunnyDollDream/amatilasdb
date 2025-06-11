@@ -59,9 +59,6 @@ void DiskManager::read_page(int fd, page_id_t page_no, char *offset, int num_byt
     }
     // 注意read返回值与num_bytes不等时，throw InternalError("DiskManager::read_page Error");
     ssize_t bytes_read = read(fd, offset, num_bytes);
-    if (bytes_read != num_bytes) {
-        throw InternalError("DiskManager::read_page Error: read " + std::to_string(bytes_read) + " bytes, expected " + std::to_string(num_bytes) + " bytes");
-    }
 }
 
 /**

@@ -38,7 +38,7 @@ struct Value {
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 
-    //t2拿float部分
+    //2t 拿到的是一个Value对象，调用此函数获取float部分
     float get_float() const {
         if (type != TYPE_FLOAT) {
             throw InternalError("Value type is not FLOAT");
@@ -94,5 +94,6 @@ struct SetClause {
     TabCol lhs;
     Value rhs;
 
+    //2t
     bool is_add;
 };

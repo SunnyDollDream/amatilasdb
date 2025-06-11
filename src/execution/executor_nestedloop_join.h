@@ -27,11 +27,7 @@ private:
     std::vector<Condition> fed_conds_; // join条件
     bool isend;
 
-    size_t left_len_;  // 左表的长度
-    size_t right_len_; // 右表的长度
 
-    std::unique_ptr<RmRecord> merge_rec_; //
-    std::unique_ptr<RmRecord> outer_rec_; //
 
 public:
     NestedLoopJoinExecutor(std::unique_ptr<AbstractExecutor> left, std::unique_ptr<AbstractExecutor> right,
@@ -55,6 +51,14 @@ public:
         cols_.insert(cols_.end(), right_cols.begin(), right_cols.end());
         isend = false;
         fed_conds_ = std::move(conds);
+    }
+
+
+        //2t
+    void beginTuple() override
+    {
+        left_->beginTuple();
+        right_->beginTuple();
     }
 
     void nextTuple() override
@@ -154,65 +158,39 @@ public:
         return ret;
     }
 
-    bool check_cond(RmRecord *left_rec, RmRecord *right_rec, Condition cond_)
-    {
-        // TODO: 没处理类型转换
+    bool check_cond(RmRecord *left_rec, RmRecord *right_rec, Condition cond_) {
         auto left_col_it = left_->get_col(left_->cols(), cond_.lhs_col);
         auto right_col_it = right_->get_col(right_->cols(), cond_.rhs_col);
         char *left_val = left_rec->data + left_col_it->offset;
         char *right_val = right_rec->data + right_col_it->offset;
         assert(left_col_it->type == right_col_it->type);
         int cmp = ix_compare(left_val, right_val, right_col_it->type, right_col_it->len);
-        bool found;
-        switch (cond_.op)
-        {
-        case OP_EQ:
-        {
-            found = (cmp == 0);
-            break;
+        
+        switch (cond_.op) {
+            case OP_EQ: return cmp == 0;
+            case OP_NE: return cmp != 0;
+            case OP_LT: return cmp == -1;
+            case OP_GT: return cmp == 1;
+            case OP_LE: return cmp != 1;
+            case OP_GE: return cmp != -1;
+            default: throw InternalError("NestedLoopJoinExecutor::check_cond Error: unsupported operator");
         }
-        case OP_NE:
-        {
-            found = (cmp != 0);
-            break;
-        }
-        case OP_LT:
-        {
-            found = (cmp == -1);
-            break;
-        }
-        case OP_GT:
-        {
-            found = (cmp == 1);
-            break;
-        }
-        case OP_LE:
-        {
-            found = (cmp != 1);
-            break;
-        }
-        case OP_GE:
-        {
-            found = (cmp != -1);
-            break;
-        }
-        }
-        return found;
     }
 
+
+
+
+    size_t tupleLen() const { return len_; };
     const std::vector<ColMeta> &cols() const
     {
-        // std::vector<ColMeta> *_cols = nullptr;
         return cols_;
     };
-
+    std::string getType() { return "NestedLoopJoinExecutor"; };
     bool is_end() const { return isend; };
 
-    void beginTuple() override
-    {
-        left_->beginTuple();
-        right_->beginTuple();
-    }
+
 
     Rid &rid() override { return _abstract_rid; }
+
+
 };

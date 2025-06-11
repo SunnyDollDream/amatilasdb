@@ -23,7 +23,7 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         // 处理表名
         query->tables = std::move(x->tabs);
         /** TODO: 检查表是否存在 */
-        // 检查表是否存在
+
         check_table_exist(query->tables);
 
         // 处理target list，再target list中添加上表名，例如 a.id
@@ -58,36 +58,51 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
     }
     else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse))
     {
+        // 2t 实现update语法分析
 
         /** TODO: */
+        // 拿到表名
         query->tables = {x->tab_name};
+
+        // 拿到元数据
         std::vector<ColMeta> all_cols;
         get_all_cols(query->tables, all_cols);
+        if (all_cols.empty())
+        {
+            throw ColumnNotFoundError(query->tables[0] + " has no columns defined");
+        }
+
+        // 没有where条件时，选所有列
+        // 优化后（合并为范围for循环）
         if (query->conds.empty())
         {
-            for (
-                auto &col : all_cols)
+            for (auto &col : all_cols)
             {
-                TabCol sel_col = {.tab_name = col.tab_name, .col_name = col.name};
-                query->cols.push_back(sel_col);
+                query->cols.push_back({.tab_name = col.tab_name,
+                                       .col_name = col.name});
+            }
+            // 验证check_column
+            for (auto &col : query->cols)
+            {
+                col = check_column(all_cols, col);
             }
         }
-        else
-        {
-            for (auto &sel_col : query->cols)
-                sel_col = check_column(all_cols, sel_col);
-        }
-        // parse set clauses
+
+        // 拿到set的值
         for (auto &set : x->set_clauses)
         {
-            SetClause sc;
-            sc.lhs = {.tab_name = x->tab_name, .col_name = set->col_name};
-            sc.rhs = convert_sv_value(set->val);
-            sc.is_add = set->is_add;
-            query->set_clauses.push_back(sc);
+            SetClause set_item{
+                {.tab_name = x->tab_name, .col_name = set->col_name},
+                // 转换为内部 Value 类型
+                convert_sv_value(set->val),
+                set->isAdd};
+
+            query->set_clauses.push_back(set_item);
         }
-        // parse where conditions
+
+        // where条件
         get_clause(x->conds, query->conds);
+        // 确认查询条件有效
         check_clause(query->tables, query->conds);
     }
     else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(parse))
@@ -112,11 +127,12 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
     return query;
 }
 
-// 检查表是否存在
+// 2t 检查表是否存在
 void Analyze::check_table_exist(const std::vector<std::string> tabs)
 {
     for (auto &tab_name : tabs)
     {
+        // 看看当前打开的表集合中是否有这个表
         if (!sm_manager_->fhs_.count(tab_name))
         {
             throw TableNotFoundError("表不存在在" + tab_name);
@@ -149,12 +165,24 @@ TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target
     }
     else
     {
+        // t2
         /** TODO: Make sure target column exists */
-        bool is_find = std::any_of(all_cols.begin(), all_cols.end(), [&](const ColMeta &col)
-                                   { return col.tab_name == target.tab_name && col.name == target.col_name; });
-        if (!is_find)
+        // 标记是否找到
+        bool found = false;
+
+        for (auto &col : all_cols)
         {
-            throw ColumnNotFoundError(target.tab_name + target.col_name);
+            if (col.tab_name == target.tab_name && col.name == target.col_name)
+            {
+                // 找到匹配的列，退出循环
+                found = true;
+                break;
+            }
+        }
+
+        if (!found)
+        {
+            throw ColumnNotFoundError("column不存在 " + target.tab_name + "." + target.col_name);
         }
     }
     return target;
@@ -222,18 +250,17 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
             rhs_type = rhs_col->type;
         }
 
-        // 2t如果左右两边类型不一致
+        // 2t 如果判断where 1 = 1.0 左右两边类型不一致
         if (lhs_type != rhs_type)
         {
-            // 特殊处理：int 和 float 也要能比较 整数 FLOAT 转 INT（仅当右操作数是值且类型为 FLOAT 时）
+            // 处理: int和float也要能比较 整数的float转int 当右操作数是值且类型为float时
             if (lhs_type == TYPE_INT && rhs_type == TYPE_FLOAT && cond.is_rhs_val)
             {
-
-                // 检查 FLOAT 值是否为整数（如 92.0）
+                // 检查值是否为整数
                 float rhs_float = cond.rhs_val.get_float();
                 if (rhs_float == static_cast<float>(static_cast<int>(rhs_float)))
                 {
-                    // 转换为 INT 类型，并更新右值
+                    // 转换为int类型，更新右值
                     cond.rhs_val.set_int(static_cast<int>(rhs_float));
                     rhs_type = TYPE_INT;
                 }
@@ -250,8 +277,6 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
         }
     }
 }
-
-
 
 Value Analyze::convert_sv_value(const std::shared_ptr<ast::Value> &sv_val)
 {
