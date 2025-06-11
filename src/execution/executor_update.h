@@ -9,6 +9,7 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #pragma once
+
 #include "execution_defs.h"
 #include "execution_manager.h"
 #include "executor_abstract.h"
@@ -16,7 +17,7 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm.h"
 
 class UpdateExecutor : public AbstractExecutor {
-   private:
+private:
     TabMeta tab_;
     std::vector<Condition> conds_;
     RmFileHandle *fh_;
@@ -25,7 +26,7 @@ class UpdateExecutor : public AbstractExecutor {
     std::vector<SetClause> set_clauses_;
     SmManager *sm_manager_;
 
-   public:
+public:
     UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
@@ -37,10 +38,52 @@ class UpdateExecutor : public AbstractExecutor {
         rids_ = rids;
         context_ = context;
     }
+
+    //2t
     std::unique_ptr<RmRecord> Next() override {
-        
+
+
+        // 类型检查与转换（保留基础类型校验）
+        for (auto &set_clause: set_clauses_) {
+            auto lhs_col = tab_.get_col(set_clause.lhs.col_name);
+            if (lhs_col->type == TYPE_FLOAT && set_clause.rhs.type == TYPE_INT) {
+                set_clause.rhs.type = TYPE_FLOAT;
+                set_clause.rhs.float_val = (float) set_clause.rhs.int_val;
+            } else if (lhs_col->type != set_clause.rhs.type) {
+                throw IncompatibleTypeError(coltype2str(lhs_col->type), coltype2str(set_clause.rhs.type));
+            }
+            if (!set_clause.is_add) {
+                set_clause.rhs.init_raw(lhs_col->len);
+            }
+        }
+
+        for (auto &rid: rids_) {
+            auto rec = fh_->get_record(rid, context_);
+            // 生成新记录（保留字段更新逻辑）
+            for (auto &set: set_clauses_) {
+                auto col = tab_.get_col(set.lhs.col_name);
+                if (!set.is_add) {
+                    memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
+                } else {
+                    std::shared_ptr<RmRecord> raw = std::make_shared<RmRecord>(col->len);
+                    if (set.rhs.type == TYPE_INT) {
+                        *(int *) (raw->data) = *reinterpret_cast<int *>(rec->data + col->offset) + set.rhs.int_val;
+                    } else if (set.rhs.type == TYPE_FLOAT) {
+                        *(float *) (raw->data) =
+                                *reinterpret_cast<float *>(rec->data + col->offset) + set.rhs.float_val;
+                    }
+                    memcpy(rec->data + col->offset, raw->data, col->len);
+                }
+            }
+
+            // 更新记录（仅保留基础数据写入）
+            fh_->update_record(rid, rec->data, context_);
+        }
+
         return nullptr;
     }
+
+
 
     Rid &rid() override { return _abstract_rid; }
 };
