@@ -294,16 +294,18 @@ void SmManager::show_indexs(const std::string &tab_name, Context *context){
 void SmManager::create_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
     TabMeta& tab_meta = db_.get_table(tab_name);
     if (context != nullptr) context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
-    if(tab_meta.is_index(col_names))
+    if(tab_meta.is_index(col_names)){
         throw IndexExistsError(tab_name,col_names);
+    }
     std::vector<ColMeta> index_cols;
     for (const std::string& col_name:col_names)
         index_cols.emplace_back(*tab_meta.get_col(col_name));
     ix_manager_->create_index(tab_name,index_cols);
     std::unique_ptr<IxIndexHandle> index = ix_manager_->open_index(tab_name, index_cols);
     int col_tot_len = 0;
-    for (const ColMeta& index_col:index_cols)
+    for (const ColMeta& index_col:index_cols){
         col_tot_len+=index_col.len;
+    }
     RmFileHandle* table = fhs_.at(tab_name).get();
     RmScan rows(table);
     for (;!rows.is_end();rows.next()){
@@ -339,7 +341,7 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<std::s
         context->lock_mgr_->lock_shared_on_table(context == nullptr ? nullptr : context->txn_, fhs_[tab_name]->GetFd());
     }
     if (!ix_manager_->exists(tab_name, col_names)) {
-        throw IndexExistsError(tab_name, col_names);
+        throw IndexNotFoundError(tab_name, col_names);
     }
     std::string index_name = ix_manager_->get_index_name(tab_name, col_names);
     IxIndexHandle *index = ihs_.at(index_name).get();
@@ -348,6 +350,7 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<std::s
     ihs_.erase(index_name);
     TabMeta &tab = db_.get_table(tab_name);
     tab.indexes.erase(tab.get_index_meta(col_names));
+    flush_meta();
 }
 
 /**
