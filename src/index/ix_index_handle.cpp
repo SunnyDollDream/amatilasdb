@@ -588,8 +588,21 @@ Rid IxIndexHandle::get_rid(const Iid &iid) const {
  * 可用*(int *)key转换回去
  */
 Iid IxIndexHandle::lower_bound(const char *key) {
-
-    return Iid{-1, -1};
+    std::scoped_lock lock{root_latch_};
+    auto tar_node = find_leaf_page(key,Operation::FIND, nullptr).first;
+    auto tar_idx = tar_node->lower_bound(key);
+    if (tar_idx == tar_node->get_size()){
+        if (tar_node->get_page_no() == file_hdr_->last_leaf_){
+            buffer_pool_manager_->unpin_page(tar_node->get_page_id(), false);
+            return leaf_end();
+        }else{
+            buffer_pool_manager_->unpin_page(tar_node->get_page_id(), false);
+            return Iid{tar_node->get_next_leaf(),0};
+        }
+    } else{ //节点内
+        buffer_pool_manager_->unpin_page(tar_node->get_page_id(), false);
+        return Iid{tar_node->get_page_no(),tar_idx};
+    }
 }
 
 /**
@@ -599,8 +612,21 @@ Iid IxIndexHandle::lower_bound(const char *key) {
  * @return Iid
  */
 Iid IxIndexHandle::upper_bound(const char *key) {
-    
-    return Iid{-1, -1};
+    std::scoped_lock lock{root_latch_};
+    auto tar_node = find_leaf_page(key,Operation::FIND, nullptr).first;
+    auto tar_idx = tar_node->upper_bound(key);
+    if (tar_idx >= tar_node->get_size()){ //节点外
+        if (tar_node->get_page_no() == file_hdr_->last_leaf_){
+            buffer_pool_manager_->unpin_page(tar_node->get_page_id(), false);
+            return leaf_end();
+        }else{
+            buffer_pool_manager_->unpin_page(tar_node->get_page_id(), false);
+            return Iid{tar_node->get_next_leaf(),0};
+        }
+    } else{ //节点内
+        buffer_pool_manager_->unpin_page(tar_node->get_page_id(), false);
+        return Iid{tar_node->get_page_no(),tar_idx};
+    }
 }
 
 /**
