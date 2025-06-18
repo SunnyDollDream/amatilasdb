@@ -263,7 +263,7 @@ void SmManager::drop_table(const std::string &tab_name, Context *context) {
 }
 
 // show index
-void SmManager::show_indexs(const std::string &tab_name, Context *context){
+void SmManager::show_indexes(const std::string &tab_name, Context *context){
     auto &tab = db_.get_table(tab_name);
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
@@ -345,6 +345,12 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<std::s
     }
     std::string index_name = ix_manager_->get_index_name(tab_name, col_names);
     IxIndexHandle *index = ihs_.at(index_name).get();
+    //清除缓存
+    for (int i = 0;i < index->get_pages_num();i++){
+        PageId page_id = {index->get_fd(),i};
+        buffer_pool_manager_->unpin_page(page_id, true);
+        buffer_pool_manager_->delete_page(page_id);
+    }
     ix_manager_->close_index(index);
     ix_manager_->destroy_index(tab_name, col_names);
     ihs_.erase(index_name);

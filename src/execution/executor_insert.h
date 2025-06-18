@@ -49,8 +49,6 @@ class InsertExecutor : public AbstractExecutor {
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
-        // Insert into record file
-        rid_ = fh_->insert_record(rec.data, context_);
         
         // Insert into index
         for(size_t i = 0; i < tab_.indexes.size(); ++i) {
@@ -64,6 +62,10 @@ class InsertExecutor : public AbstractExecutor {
             }
             ih->insert_entry(key, rid_, context_->txn_);
         }
+
+        // Insert into record file(修改为先插入索引在插入记录,防止重复)
+        rid_ = fh_->insert_record(rec.data, context_);
+
         return nullptr;
     }
     Rid &rid() override { return rid_; }

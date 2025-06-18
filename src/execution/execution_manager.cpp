@@ -92,7 +92,7 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             }
             case T_ShowIndex:
             {
-                sm_manager_->show_indexs(x->tab_name_,context);
+                sm_manager_->show_indexes(x->tab_name_,context);
                 break;
             }
             case T_DescTable:

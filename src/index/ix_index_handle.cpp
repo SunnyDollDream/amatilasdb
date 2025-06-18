@@ -367,8 +367,6 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     try{
         leaf_node->insert(key,value);
     }catch (RMDBError& e){
-        leaf_node->set_size(0);
-        delete leaf_node;
         throw RMDBError("the index is not unique");
     }
     if (leaf_node->get_size() > leaf_node->get_max_size()){
@@ -750,3 +748,4 @@ void IxIndexHandle::maintain_child(IxNodeHandle *node, int child_idx) {
         buffer_pool_manager_->unpin_page(child->get_page_id(), true);
     }
 }
+

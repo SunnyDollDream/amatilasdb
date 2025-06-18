@@ -59,6 +59,18 @@ public:
 
         for (auto &rid: rids_) {
             auto rec = fh_->get_record(rid, context_);
+
+            for (auto index : tab_.indexes){
+                auto ix_handler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
+                char key[index.col_tot_len];
+                int offset = 0;
+                for (int i =0;i < index.col_num;i++ ){
+                    memcpy(key + offset,rec->data + index.cols[i].offset, index.cols[i].len);
+                    offset = offset + index.cols[i].len;
+                }
+                ix_handler->delete_entry(key,context_->txn_);
+            }
+
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {
                 auto col = tab_.get_col(set.lhs.col_name);
@@ -76,8 +88,23 @@ public:
                 }
             }
 
+            //先构建索引,防止唯一键冲突
+            for (auto index : tab_.indexes){
+                auto ix_handler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
+                char key[index.col_tot_len];
+                int offset = 0;
+                for (int i =0;i < index.col_num;i++ ){
+                    memcpy(key + offset,rec->data + index.cols[i].offset, index.cols[i].len);
+                    offset = offset + index.cols[i].len;
+                }
+                ix_handler->insert_entry(key,rid,context_->txn_);
+            }
+
             // 更新记录（仅保留基础数据写入）
             fh_->update_record(rid, rec->data, context_);
+
+
+
         }
 
         return nullptr;
