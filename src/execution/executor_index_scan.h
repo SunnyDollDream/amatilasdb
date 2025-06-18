@@ -283,11 +283,11 @@ class IndexScanExecutor : public AbstractExecutor {
         memcpy(rhs_copy,rhs_data,lhs_col->len);
         int cmp = ix_compare(lhs_copy,rhs_copy,rhs_type,lhs_col->len);
         if (cond.op == OP_EQ) return cmp == 0;
-        else if (cond.op == OP_NE) return cmp == 0;
-        else if (cond.op == OP_LT) return cmp == 0;
-        else if (cond.op == OP_LE) return cmp == 0;
-        else if (cond.op == OP_GT) return cmp == 0;
-        else if (cond.op == OP_GE) return cmp == 0;
+        else if (cond.op == OP_NE) return cmp != 0;
+        else if (cond.op == OP_LT) return cmp < 0;
+        else if (cond.op == OP_LE) return cmp <= 0;
+        else if (cond.op == OP_GT) return cmp > 0;
+        else if (cond.op == OP_GE) return cmp >= 0;
         else throw RMDBError("unexpected operation!");
     }
 

@@ -22,17 +22,24 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record_printer.h"
 
-// 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
 bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string>& index_col_names) {
+    if(curr_conds.empty()) return false;
     index_col_names.clear();
     for(auto& cond: curr_conds) {
-        if(cond.is_rhs_val && cond.op == OP_EQ && cond.lhs_col.tab_name.compare(tab_name) == 0)
+        if(!cond.is_rhs_val && cond.rhs_col.tab_name != tab_name)
+            return false;
+        if(cond.lhs_col.tab_name != tab_name) {
+            return false;
+        }
+        if(cond.is_rhs_val && cond.op != OP_NE && cond.lhs_col.tab_name == tab_name)
             index_col_names.push_back(cond.lhs_col.col_name);
     }
+    index_col_names.erase(std::unique(index_col_names.begin(), index_col_names.end()), index_col_names.end());
     TabMeta& tab = sm_manager_->db_.get_table(tab_name);
     if(tab.is_index(index_col_names)) return true;
     return false;
 }
+
 
 /**
  * @brief 表算子条件谓词生成
@@ -150,7 +157,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
         // int index_no = get_indexNo(tables[i], curr_conds);
         std::vector<std::string> index_col_names;
         bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
-        if (index_exist == false) {  // 该表没有索引
+        if (!index_exist) {  // 该表没有索引
             index_col_names.clear();
             table_scan_executors[i] = 
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, tables[i], curr_conds, index_col_names);
@@ -158,6 +165,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
             table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], curr_conds, index_col_names);
         }
+        std::cout<<table_scan_executors[i]->tag<<'\n';
     }
     // 只有一个表，不需要join。
     if(tables.size() == 1)
