@@ -50,23 +50,24 @@ class IndexScanExecutor : public AbstractExecutor {
         fh_ = sm_manager_->fhs_.at(tab_name_).get();
         cols_ = tab_.cols;
         len_ = cols_.back().offset + cols_.back().len;
+        is_con_closed_ = false;
         std::map<CompOp, CompOp> swap_op = {
             {OP_EQ, OP_EQ}, {OP_NE, OP_NE}, {OP_LT, OP_GT}, {OP_GT, OP_LT}, {OP_LE, OP_GE}, {OP_GE, OP_LE},
         };
 
         for (auto &cond : conds_) {
-            if (cond.lhs_col.tab_name != tab_name_) {
+            if (cond.lhs_col.tab_name != tab_name_) { //要匹配的屬性不屬於當前表
                 // lhs is on other table, now rhs must be on this table
-                assert(!cond.is_rhs_val && cond.rhs_col.tab_name == tab_name_);
+                assert(!cond.is_rhs_val && cond.rhs_col.tab_name == tab_name_); //右邊為右值或也不屬於當前表
                 // swap lhs and rhs
-                std::swap(cond.lhs_col, cond.rhs_col);
+                std::swap(cond.lhs_col, cond.rhs_col); //說明右手邊為當前表的列,左右調換
                 cond.op = swap_op.at(cond.op);
             }
         }
         fed_conds_ = conds_;
 
         std::vector<Condition> eq_conds;
-        std::vector<Condition> other_conds;
+        std::vector<Condition> other_conds; //不包含!=
         for (auto &cond : fed_conds_) {
             if(cond.op == OP_EQ && cond.is_rhs_val) {
                 eq_conds.push_back(cond);
@@ -77,40 +78,22 @@ class IndexScanExecutor : public AbstractExecutor {
         for(auto &index_col : index_meta_.cols) {
             bool found = false;
             for(auto &eq_cond : eq_conds) {
-                if(eq_cond.lhs_col.col_name == index_col.name) {
+                if(eq_cond.lhs_col.col_name == index_col.name) { //存在條件涉及當前索引中的列
                     found = true;
                     index_conds_.push_back(eq_cond);
                     break;
                 }
             }
-            if(found) continue;
-            for(auto &other_cond : other_conds) {
+            if(found) continue; //如果在等值條件中找到了就繼續嘗試匹配索引
+            for(auto &other_cond : other_conds) { //如果在等值條件中沒找到,再去其他條件找,但是找沒找到都不再匹配索引了
                 if(other_cond.lhs_col.col_name == index_col.name) {
                     found = true;
                     index_conds_.push_back(other_cond);
                     break;
                 }
             }
-            if(found){ //尝试闭合区间
-                CompOp op = index_conds_.back().op; //取出最后一个条件的操作符
-                switch(op){
-                    case OP_EQ://理论不会出现运行到这里
-                    case OP_NE:
-                        assert(false);
-                        break;
-                    case OP_LT:
-                        is_con_closed_= get_condition(OP_LT,other_conds);
-                        break;
-                    case OP_GT:
-                        is_con_closed_= get_condition(OP_GT,other_conds);
-                        break;
-                    case OP_LE:
-                        is_con_closed_= get_condition(OP_LE,other_conds);
-                        break;
-                    case OP_GE:
-                        is_con_closed_= get_condition(OP_GE,other_conds);
-                        break;
-                }
+            if(found){ //如果找到了就再去嘗試閉合這個開區間
+                get_condition(index_conds_.back(),other_conds); //剛才匹配到的不等條件
             }
             break;
         }
@@ -211,7 +194,7 @@ class IndexScanExecutor : public AbstractExecutor {
     void set_bound(char* lower_bound,char* upper_bound){
         int i = 0,offset = 0;
         for (;i < index_conds_.size();i++){
-            int col_len =  index_meta_.cols[i].len;
+            int col_len = index_meta_.cols[i].len;
             if (index_conds_[i].op == OP_EQ){
                 memcpy(lower_bound + offset,index_conds_[i].rhs_val.raw->data,col_len);
                 memcpy(upper_bound + offset,index_conds_[i].rhs_val.raw->data,col_len);
@@ -245,17 +228,18 @@ class IndexScanExecutor : public AbstractExecutor {
         }
     }
 
-    bool get_condition(CompOp op, std::vector<Condition> &other_conditions){
-        if (op == OP_LE || op == OP_LT){
+    bool get_condition(Condition last_neq_cond, std::vector<Condition> &other_conditions){
+        auto op = last_neq_cond.op;
+        if (op == OP_LE || op == OP_LT){ // <= || <
             for (const auto& cond:other_conditions) {
-                if (cond.op == OP_GE || cond.op == OP_GT){
+                if ((cond.op == OP_GE || cond.op == OP_GT) && cond.lhs_col.col_name == last_neq_cond.lhs_col.col_name){ // > || >=
                     con_closed_ = cond;
                     return true;
                 }
             }
-        }else if (op == OP_GT || op == OP_GE){
+        }else if (op == OP_GT || op == OP_GE){ // > || >=
             for (const auto& cond:other_conditions) {
-                if (cond.op == OP_LE || cond.op == OP_LT){
+                if ((cond.op == OP_LE || cond.op == OP_LT) && cond.lhs_col.col_name == last_neq_cond.lhs_col.col_name){ // <= || <
                     con_closed_ = cond;
                     return true;
                 }

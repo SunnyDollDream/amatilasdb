@@ -165,7 +165,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
             table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], curr_conds, index_col_names);
         }
-        std::cout<<table_scan_executors[i]->tag<<'\n';
+        //std::cout<<table_scan_executors[i]->tag<<'\n';
     }
     // 只有一个表，不需要join。
     if(tables.size() == 1)
