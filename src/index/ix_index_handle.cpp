@@ -271,32 +271,28 @@ IxNodeHandle *IxIndexHandle::split(IxNodeHandle *node) {
     // 2. 如果新的右兄弟结点是叶子结点，更新新旧节点的prev_leaf和next_leaf指针
     //    为新节点分配键值对，更新旧节点的键值对数记录
     // 3. 如果新的右兄弟结点不是叶子结点，更新该结点的所有孩子结点的父节点信息(使用IxIndexHandle::maintain_child())
-    std::shared_ptr<IxNodeHandle> node_new;
-    node_new.reset(create_node());
+    auto node_new = create_node();
     node_new->page_hdr->next_free_page_no = node->page_hdr->next_free_page_no;
     node->page_hdr->next_free_page_no = node_new->get_page_no();
     node_new->set_parent_page_no(node->get_parent_page_no());
-    node_new->page_hdr->is_leaf = node_new->page_hdr->is_leaf;
+    node_new->page_hdr->is_leaf = node->page_hdr->is_leaf;
     int mid = node->get_size()/2;
     int num_new = node->get_size() - mid;
     node_new->insert_pairs(0,node->get_key(mid),node->get_rid(mid),num_new);
-    node_new->set_size(num_new);
     node->set_size(mid);
     if (node_new->is_leaf_page()){
-        node_new->set_prev_leaf(node->get_page_no());
         node_new->set_next_leaf(node->get_next_leaf());
-        node->set_next_leaf(node_new->get_page_no());
-        std::shared_ptr<IxNodeHandle> origin_next_node;
-        origin_next_node.reset(fetch_node(node_new->get_next_leaf()));
+        auto origin_next_node = fetch_node(node_new->get_next_leaf());
         origin_next_node->set_prev_leaf(node_new->get_page_no());
+        node_new->set_prev_leaf(node->get_page_no());
+        node->set_next_leaf(node_new->get_page_no());
         buffer_pool_manager_->unpin_page(origin_next_node->get_page_id(),true);
     }else{
         for (int i = 0;i < node_new->get_size();i++){
-            maintain_child(node_new.get(),i);
+            maintain_child(node_new,i);
         }
     }
-    buffer_pool_manager_->unpin_page(node_new->get_page_id(), true);
-    return node_new.get();
+    return node_new;
 }
 
 /**
@@ -321,20 +317,15 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
     // 4. 如果父亲结点仍需要继续分裂，则进行递归插入
     // 提示：记得unpin page
     if (!old_node->is_root_page()){
-        std::shared_ptr<IxNodeHandle> parent;
-        parent.reset(fetch_node(old_node->get_parent_page_no()));
+        auto parent = fetch_node(old_node->get_parent_page_no());
         int old_index = parent->find_child(old_node);
         parent->insert_pair(old_index + 1,key,{new_node->get_page_no(),-1});
         if (parent->get_size() >= parent->get_max_size()){
-            std::shared_ptr<IxNodeHandle> new_parent;
-            new_parent.reset(split(parent.get()));
-            insert_into_parent(parent.get(),new_parent->get_key(0),new_parent.get(),transaction);
-            buffer_pool_manager_->unpin_page(new_parent->get_page_id(),true);
+            auto new_parent = split(parent);
+            insert_into_parent(parent,new_parent->get_key(0),new_parent,transaction);
         }
-        buffer_pool_manager_->unpin_page(parent->get_page_id(),true);
     } else{
-        std::shared_ptr<IxNodeHandle> root_new;
-        root_new.reset(create_node());
+        auto root_new = create_node();
         update_root_page_no(root_new->get_page_no());
         root_new->page_hdr->is_leaf = false;
         root_new->set_size(0);
@@ -343,10 +334,9 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
         root_new->set_next_leaf(INVALID_PAGE_ID);
         root_new->set_prev_leaf(INVALID_PAGE_ID);
         root_new->insert_pair(0,old_node->get_key(0),{old_node->get_page_no(),-1});
-        root_new->insert_pair(1,key,{root_new->get_page_no(),-1});
-        new_node->set_parent_page_no(root_new->get_parent_page_no());
-        old_node->set_parent_page_no(root_new->get_parent_page_no());
-        buffer_pool_manager_->unpin_page(root_new->get_page_id(),true);
+        root_new->insert_pair(1,key,{new_node->get_page_no(),-1});
+        new_node->set_parent_page_no(root_new->get_page_no());
+        old_node->set_parent_page_no(root_new->get_page_no());
     }
 }
 
@@ -369,7 +359,7 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     }catch (RMDBError& e){
         throw RMDBError("the index is not unique");
     }
-    if (leaf_node->get_size() > leaf_node->get_max_size()){
+    if (leaf_node->get_size() >= leaf_node->get_max_size()){
         auto new_node = split(leaf_node);
         if (file_hdr_->last_leaf_ == leaf_node->get_page_no()){
             file_hdr_->last_leaf_ = new_node->get_page_no();
@@ -398,8 +388,7 @@ bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
     auto is_need_delete = coalesce_or_redistribute(leaf_node,transaction);
     if (is_need_delete){
         release_node_handle(*leaf_node);
-        std::shared_ptr<IxNodeHandle> parent ;
-        parent.reset(fetch_node(leaf_node->get_parent_page_no()));
+        auto parent = fetch_node(leaf_node->get_parent_page_no()) ;
         parent->erase_pair(parent->find_child(leaf_node));
     }
     buffer_pool_manager_->unpin_page(leaf_node->get_page_id(),true);
@@ -434,22 +423,20 @@ bool IxIndexHandle::coalesce_or_redistribute(IxNodeHandle *node, Transaction *tr
         maintain_parent(node);
         return false;
     }
-    std::shared_ptr<IxNodeHandle> parent_node ;
-    parent_node.reset(fetch_node(node->get_parent_page_no()));
+    auto parent_node = fetch_node(node->get_parent_page_no());
     auto rid = parent_node->find_child(node);
     page_id_t  bro_idx;
     if (rid != 0) bro_idx = rid - 1;
     else bro_idx = rid + 1;
-    std::shared_ptr<IxNodeHandle> brother;
-    brother.reset(fetch_node(parent_node->value_at(bro_idx)));
+    auto brother = fetch_node(parent_node->value_at(bro_idx));
     if (node->get_size() + brother->get_size() >= node->get_min_size() * 2){
-        redistribute(brother.get(),node,parent_node.get(),rid);
+        redistribute(brother,node,parent_node,rid);
         buffer_pool_manager_->unpin_page(parent_node->get_page_id(),true);
         buffer_pool_manager_->unpin_page(brother->get_page_id(),true);
         return false;
     }else {
-        auto bro_pointer = brother.get();
-        auto par_pointer = parent_node.get();
+        auto bro_pointer = brother;
+        auto par_pointer = parent_node;
         coalesce(&bro_pointer, &node, &par_pointer, rid, transaction, root_is_latched);
         buffer_pool_manager_->unpin_page(parent_node->get_page_id(), true);
         buffer_pool_manager_->unpin_page(brother->get_page_id(), true);
