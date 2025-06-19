@@ -92,8 +92,10 @@ page_id_t IxNodeHandle::internal_lookup(const char *key) {
     // 1. 查找当前非叶子节点中目标key所在孩子节点（子树）的位置
     // 2. 获取该孩子节点（子树）所在页面的编号
     // 3. 返回页面编号
-    auto idx = upper_bound(key);
-    return get_rid(std::max(idx - 1, 0))->page_no;
+    int idx = lower_bound(key);
+    if (idx < get_size() && ix_compare(get_key(idx), key, file_hdr->col_types_, file_hdr->col_lens_) == 0)
+        return value_at(idx);
+    else return value_at((int)fmax(idx-1,0));
 }
 
 /**
