@@ -38,62 +38,80 @@ class IndexScanExecutor : public AbstractExecutor {
 
    public:
     IndexScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, std::vector<std::string> index_col_names,
-                    Context *context) {
+                      Context *context) {
         sm_manager_ = sm_manager;
         context_ = context;
         tab_name_ = std::move(tab_name);
         tab_ = sm_manager_->db_.get_table(tab_name_);
         conds_ = std::move(conds);
-        // index_no_ = index_no;
-        index_col_names_ = index_col_names; 
+        index_col_names_ = index_col_names;
         index_meta_ = *(tab_.get_index_meta(index_col_names_));
         fh_ = sm_manager_->fhs_.at(tab_name_).get();
         cols_ = tab_.cols;
         len_ = cols_.back().offset + cols_.back().len;
         is_con_closed_ = false;
         std::map<CompOp, CompOp> swap_op = {
-            {OP_EQ, OP_EQ}, {OP_NE, OP_NE}, {OP_LT, OP_GT}, {OP_GT, OP_LT}, {OP_LE, OP_GE}, {OP_GE, OP_LE},
+                {OP_EQ, OP_EQ}, {OP_NE, OP_NE}, {OP_LT, OP_GT}, {OP_GT, OP_LT}, {OP_LE, OP_GE}, {OP_GE, OP_LE},
         };
 
+        // 确保所有条件的左侧是表的列
         for (auto &cond : conds_) {
-            if (cond.lhs_col.tab_name != tab_name_) { //要匹配的屬性不屬於當前表
-                // lhs is on other table, now rhs must be on this table
-                assert(!cond.is_rhs_val && cond.rhs_col.tab_name == tab_name_); //右邊為右值或也不屬於當前表
-                // swap lhs and rhs
-                std::swap(cond.lhs_col, cond.rhs_col); //說明右手邊為當前表的列,左右調換
+            if (cond.lhs_col.tab_name != tab_name_) {
+                assert(!cond.is_rhs_val && cond.rhs_col.tab_name == tab_name_);
+                std::swap(cond.lhs_col, cond.rhs_col);
                 cond.op = swap_op.at(cond.op);
             }
         }
         fed_conds_ = conds_;
 
+        // 按照索引列的顺序处理条件
         std::vector<Condition> eq_conds;
-        std::vector<Condition> other_conds; //不包含!=
+        std::vector<Condition> other_conds; // 不包含!=
+
+        // 创建一个映射，存储每个列名对应的条件
+        std::map<std::string, std::vector<Condition>> col_conds_map;
+
         for (auto &cond : fed_conds_) {
-            if(cond.op == OP_EQ && cond.is_rhs_val) {
-                eq_conds.push_back(cond);
-            } else if(cond.op != OP_NE && cond.is_rhs_val) {
-                other_conds.push_back(cond);
+            if(cond.op != OP_NE && cond.is_rhs_val) {
+                col_conds_map[cond.lhs_col.col_name].push_back(cond);
             }
         }
+
+        // 按照索引列的顺序处理条件
+        for(auto &index_col : index_meta_.cols) {
+            auto it = col_conds_map.find(index_col.name);
+            if(it != col_conds_map.end()) {
+                // 找到了这个列的条件
+                for(auto &cond : it->second) {
+                    if(cond.op == OP_EQ) {
+                        eq_conds.push_back(cond);
+                    } else {
+                        other_conds.push_back(cond);
+                    }
+                }
+            }
+        }
+
+        // 处理索引条件
         for(auto &index_col : index_meta_.cols) {
             bool found = false;
             for(auto &eq_cond : eq_conds) {
-                if(eq_cond.lhs_col.col_name == index_col.name) { //存在條件涉及當前索引中的列
+                if(eq_cond.lhs_col.col_name == index_col.name) {
                     found = true;
                     index_conds_.push_back(eq_cond);
                     break;
                 }
             }
-            if(found) continue; //如果在等值條件中找到了就繼續嘗試匹配索引
-            for(auto &other_cond : other_conds) { //如果在等值條件中沒找到,再去其他條件找,但是找沒找到都不再匹配索引了
+            if(found) continue;
+            for(auto &other_cond : other_conds) {
                 if(other_cond.lhs_col.col_name == index_col.name) {
                     found = true;
                     index_conds_.push_back(other_cond);
                     break;
                 }
             }
-            if(found){ //如果找到了就再去嘗試閉合這個開區間
-                get_condition(index_conds_.back(),other_conds); //剛才匹配到的不等條件
+            if(found){
+                get_condition(index_conds_.back(), other_conds);
             }
             break;
         }
