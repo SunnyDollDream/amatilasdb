@@ -89,9 +89,11 @@ bool Planner::get_index_cols(
             }
             if (is_range_scan) {
                 // for each conds ==> to find like id < 3 and id > 1
-                for (const auto &cond : curr_conds) {
-                    if (cond.is_rhs_val && cond.lhs_col.col_name == index_col_names[max_match_size - 1]) {
-                        left_most_conds.push_back(cond);
+                for (const auto& index_col:index_meta.cols){
+                    for (const auto& cond:curr_conds){
+                        if (cond.lhs_col.col_name == index_col.name){
+                            left_most_conds.push_back(cond);
+                        }
                     }
                 }
             }
