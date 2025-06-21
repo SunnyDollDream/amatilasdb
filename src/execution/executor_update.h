@@ -42,7 +42,6 @@ public:
     //2t
     std::unique_ptr<RmRecord> Next() override {
 
-
         // 类型检查与转换（保留基础类型校验）
         for (auto &set_clause: set_clauses_) {
             auto lhs_col = tab_.get_col(set_clause.lhs.col_name);
@@ -56,21 +55,11 @@ public:
                 set_clause.rhs.init_raw(lhs_col->len);
             }
         }
-
+        RmRecord old_rec;
+        RmRecord new_rec;
         for (auto &rid: rids_) {
             auto rec = fh_->get_record(rid, context_);
-
-            for (auto index : tab_.indexes){
-                auto ix_handler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-                char key[index.col_tot_len];
-                int offset = 0;
-                for (int i =0;i < index.col_num;i++ ){
-                    memcpy(key + offset,rec->data + index.cols[i].offset, index.cols[i].len);
-                    offset = offset + index.cols[i].len;
-                }
-                ix_handler->delete_entry(key,context_->txn_);
-            }
-
+            old_rec = *rec;
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {
                 auto col = tab_.get_col(set.lhs.col_name);
@@ -87,19 +76,41 @@ public:
                     memcpy(rec->data + col->offset, raw->data, col->len);
                 }
             }
+            new_rec = *rec;
+            // 唯一索引预检查
+            for(auto & index : tab_.indexes) {
+                auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
 
-            //先构建索引,防止唯一键冲突
-            for (auto index : tab_.indexes){
-                auto ix_handler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-                char key[index.col_tot_len];
+                char* old_key = new char[index.col_tot_len];
+                char* new_key = new char[index.col_tot_len];
                 int offset = 0;
-                for (int i =0;i < index.col_num;i++ ){
-                    memcpy(key + offset,rec->data + index.cols[i].offset, index.cols[i].len);
-                    offset = offset + index.cols[i].len;
+                for(size_t j = 0; j < index.col_num; ++j) {
+                    memcpy(old_key + offset, old_rec.data + index.cols[j].offset, index.cols[j].len);
+                    memcpy(new_key + offset, new_rec.data + index.cols[j].offset, index.cols[j].len);
+                    offset += index.cols[j].len;
                 }
-                ix_handler->insert_entry(key,rid,context_->txn_);
+                if(memcmp(old_key, new_key, index.col_tot_len) != 0) {
+                    auto leaf_node = ih->find_leaf_page(new_key,Operation::FIND,context_->txn_).first;
+                    int idx = leaf_node->lower_bound(new_key);
+                    if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),new_key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
+                        throw RMDBError("insert key not unique! --UpdateExecutor::Next()");
+                }
             }
-
+            for(auto &index: tab_.indexes) {
+                auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
+                char old_key[index.col_tot_len];
+                char new_key[index.col_tot_len];
+                int offset = 0;
+                for(size_t j = 0; j < index.col_num; ++j) {
+                    memcpy(old_key + offset, old_rec.data + index.cols[j].offset, index.cols[j].len);
+                    memcpy(new_key + offset, new_rec.data + index.cols[j].offset, index.cols[j].len);
+                    offset += index.cols[j].len;
+                }
+                if(memcmp(old_key, new_key, index.col_tot_len) != 0) {
+                    ih->delete_entry(old_key, context_->txn_);
+                    ih->insert_entry(new_key, rid, context_->txn_);
+                }
+            }
             // 更新记录（仅保留基础数据写入）
             fh_->update_record(rid, rec->data, context_);
 
@@ -110,7 +121,13 @@ public:
         return nullptr;
     }
 
+    ColMeta get_col_offset(const TabCol &target) override {
+        auto pos = get_col(cols(), target);
+        return *pos;
+    }
 
+    const std::vector<ColMeta> &cols() const override { return tab_.cols; }
 
     Rid &rid() override { return _abstract_rid; }
+    std::string getType() override { return "UpdateExecutor"; }
 };

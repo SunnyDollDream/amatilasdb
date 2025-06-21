@@ -51,6 +51,7 @@ class IxNodeHandle {
     friend class IxIndexHandle;
     friend class IxScan;
     friend class InsertExecutor;
+    friend class UpdateExecutor;
 
    private:
     const IxFileHdr *file_hdr;      // 节点所在文件的头部信息
