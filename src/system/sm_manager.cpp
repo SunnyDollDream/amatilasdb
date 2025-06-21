@@ -322,7 +322,7 @@ void SmManager::create_index(const std::string& tab_name, const std::vector<std:
         }catch (RMDBError& e) {
             ix_manager_->close_index(index.get());
             ix_manager_->destroy_index(tab_name,col_names);
-            throw RMDBError("index unique check error");
+            throw RMDBError("index unique check error -- SmManager::create_index");
         }
     }
     tab_meta.indexes.emplace_back(IndexMeta{tab_name,col_tot_len,static_cast<int>(index_cols.size()),index_cols});
