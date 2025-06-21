@@ -97,3 +97,5 @@ struct SetClause {
     //2t
     bool is_add;
 };
+
+extern std::mutex output_mutex;

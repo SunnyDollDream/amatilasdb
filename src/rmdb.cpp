@@ -47,6 +47,7 @@ auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
+std::mutex output_mutex;
 static jmp_buf jmpbuf;
 void sigint_handler(int signo)
 {
@@ -160,10 +161,13 @@ void *client_handler(void *sock_fd)
                     txn_manager->abort(context->txn_, log_manager.get());
                     std::cout << e.GetInfo() << std::endl;
 
+                    std::lock_guard<std::mutex> lock(output_mutex); // 添加互斥锁
                     std::fstream outfile;
                     outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << str;
-                    outfile.close();
+                    if (outfile.is_open()) {
+                        outfile << str;
+                        outfile.close();
+                    }
                 }
                 catch (RMDBError &e)
                 {
@@ -176,10 +180,13 @@ void *client_handler(void *sock_fd)
                     offset = e.get_msg_len() + 1;
 
                     // 将报错信息写入output.txt
+                    std::lock_guard<std::mutex> lock(output_mutex); // 添加互斥锁
                     std::fstream outfile;
                     outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << "failure\n";
-                    outfile.close();
+                    if (outfile.is_open()) {
+                        outfile << "failure\n";
+                        outfile.close();
+                    }
                 }
             }
         }

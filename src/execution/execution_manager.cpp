@@ -163,8 +163,12 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     rec_printer.print_record(captions, context);
     rec_printer.print_separator(context);
     // print header into file
+    std::lock_guard<std::mutex> lock(output_mutex);
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
+    if (!outfile.is_open()) {
+        throw InternalError("Failed to open output.txt for writing");
+    }
     outfile << "|";
     for(int i = 0; i < captions.size(); ++i) {
         outfile << " " << captions[i] << " |";
