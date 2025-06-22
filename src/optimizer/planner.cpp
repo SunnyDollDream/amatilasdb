@@ -19,6 +19,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_projection.h"
 #include "execution/executor_seq_scan.h"
 #include "execution/executor_update.h"
+#include "execution/executor_aggregate.h"
 #include "index/ix.h"
 #include "record_printer.h"
 
@@ -119,20 +120,63 @@ std::shared_ptr<Plan> pop_scan(int *scantbl, std::string table, std::vector<std:
 
 std::shared_ptr<Query> Planner::logical_optimization(std::shared_ptr<Query> query, Context *context)
 {
-    
-    //TODO 实现逻辑优化规则
+    // 参数有效性检查
+    if (!query || !query->parse) {
+        throw RMDBError("Invalid query for logical optimization");
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        throw RMDBError("Query is not a SELECT statement");
+    }
+
+    // 1. 谓词下推优化
+    query = optimize_predicate_pushdown(query, context);
+
+    // 2. 常量折叠优化
+    query = optimize_constant_folding(query, context);
+
+    // 3. 冗余条件消除
+    query = optimize_redundant_conditions(query, context);
+
+    // 4. 投影下推优化
+    query = optimize_projection_pushdown(query, context);
+
+    // 5. 连接重排序优化
+    query = optimize_join_reordering(query, context);
 
     return query;
 }
 
 std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context)
 {
-    std::shared_ptr<Plan> plan = make_one_rel(query);
-    
-    // 其他物理优化
+    if (!query || !query->parse) {
+        throw RMDBError("Invalid query for physical optimization");
+    }
 
-    // 处理orderby
-    plan = generate_sort_plan(query, std::move(plan)); 
+    // 生成基础的扫描和连接计划
+    std::shared_ptr<Plan> plan = make_one_rel(query);
+
+    // 物理优化策略
+
+    // 1. 索引选择优化
+    // 在make_one_rel中已经处理了基本的索引选择
+    // 这里可以进一步优化索引使用策略
+
+    // 2. 连接算法选择优化
+    // 根据表大小、内存限制等选择最优的连接算法
+    // 当前支持嵌套循环连接和排序合并连接
+
+    // 3. 排序优化
+    // 如果ORDER BY的列上有索引，可以利用索引避免排序
+    // 如果连接操作已经产生了有序结果，可以避免重复排序
+    plan = generate_sort_plan(query, std::move(plan));
+
+    // 4. 并行化考虑
+    // TODO: 在未来版本中可以考虑并行执行计划
+
+    // 5. 内存使用优化
+    // TODO: 根据可用内存调整执行策略
 
     return plan;
 }
@@ -152,7 +196,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
         bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
-            table_scan_executors[i] = 
+            table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, tables[i], curr_conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors[i] =
@@ -167,7 +211,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
     // 获取where条件
     auto conds = std::move(query->conds);
     std::shared_ptr<Plan> table_join_executors;
-    
+
     int scantbl[tables.size()];
     for(size_t i = 0; i < tables.size(); i++)
     {
@@ -216,16 +260,16 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
             if (std::find(joined_tables.begin(), joined_tables.end(), it->rhs_col.tab_name) == joined_tables.end()) {
                 right_need_to_join_executors = pop_scan(scantbl, it->rhs_col.tab_name, joined_tables, table_scan_executors);
                 isneedreverse = true;
-            } 
+            }
 
             if(left_need_to_join_executors != nullptr && right_need_to_join_executors != nullptr) {
                 std::vector<Condition> join_conds{*it};
-                std::shared_ptr<Plan> temp_join_executors = std::make_shared<JoinPlan>(T_NestLoop, 
-                                                                    std::move(left_need_to_join_executors), 
-                                                                    std::move(right_need_to_join_executors), 
+                std::shared_ptr<Plan> temp_join_executors = std::make_shared<JoinPlan>(T_NestLoop,
+                                                                    std::move(left_need_to_join_executors),
+                                                                    std::move(right_need_to_join_executors),
                                                                     join_conds);
-                table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(temp_join_executors), 
-                                                                    std::move(table_join_executors), 
+                table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(temp_join_executors),
+                                                                    std::move(table_join_executors),
                                                                     std::vector<Condition>());
             } else if(left_need_to_join_executors != nullptr || right_need_to_join_executors != nullptr) {
                 if(isneedreverse) {
@@ -237,7 +281,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
                     left_need_to_join_executors = std::move(right_need_to_join_executors);
                 }
                 std::vector<Condition> join_conds{*it};
-                table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(left_need_to_join_executors), 
+                table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(left_need_to_join_executors),
                                                                     std::move(table_join_executors), join_conds);
             } else {
                 push_conds(std::move(&(*it)), table_join_executors);
@@ -252,7 +296,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
     //连接剩余表
     for (size_t i = 0; i < tables.size(); i++) {
         if(scantbl[i] == -1) {
-            table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(table_scan_executors[i]), 
+            table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(table_scan_executors[i]),
                                                     std::move(table_join_executors), std::vector<Condition>());
         }
     }
@@ -280,27 +324,304 @@ std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, 
         if(col.name.compare(x->order->cols->col_name) == 0 )
         sel_col = {.tab_name = col.tab_name, .col_name = col.name};
     }
-    return std::make_shared<SortPlan>(T_Sort, std::move(plan), sel_col, 
+    return std::make_shared<SortPlan>(T_Sort, std::move(plan), sel_col,
                                     x->order->orderby_dir == ast::OrderBy_DESC);
+}
+
+// 逻辑优化函数实现
+
+/**
+ * @brief 谓词下推优化
+ * 将WHERE条件尽可能下推到最接近数据源的位置
+ */
+std::shared_ptr<Query> Planner::optimize_predicate_pushdown(std::shared_ptr<Query> query, Context *context) {
+    if (!query || !query->parse) {
+        return query;
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        return query;
+    }
+
+    // TODO: 实现谓词下推逻辑
+    // 1. 分析WHERE条件中的谓词
+    // 2. 识别可以下推的单表谓词
+    // 3. 将单表谓词下推到对应的表扫描操作
+    // 4. 保留连接谓词在连接操作中
+
+    return query;
+}
+
+/**
+ * @brief 常量折叠优化
+ * 在编译时计算常量表达式的值
+ */
+std::shared_ptr<Query> Planner::optimize_constant_folding(std::shared_ptr<Query> query, Context *context) {
+    if (!query || !query->parse) {
+        return query;
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        return query;
+    }
+
+    // TODO: 实现常量折叠逻辑
+    // 1. 遍历WHERE条件中的表达式
+    // 2. 识别常量表达式（如 1+1, 'abc' + 'def'等）
+    // 3. 在编译时计算这些表达式的值
+    // 4. 用计算结果替换原表达式
+
+    return query;
+}
+
+/**
+ * @brief 冗余条件消除优化
+ * 移除重复或冗余的WHERE条件
+ */
+std::shared_ptr<Query> Planner::optimize_redundant_conditions(std::shared_ptr<Query> query, Context *context) {
+    if (!query || !query->parse) {
+        return query;
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        return query;
+    }
+
+    // TODO: 实现冗余条件消除逻辑
+    // 1. 分析WHERE条件列表
+    // 2. 识别重复的条件（如 a=1 AND a=1）
+    // 3. 识别矛盾的条件（如 a=1 AND a=2）
+    // 4. 识别包含关系的条件（如 a>5 AND a>3，可简化为a>5）
+    // 5. 移除冗余条件，对矛盾条件给出警告
+
+    return query;
+}
+
+/**
+ * @brief 投影下推优化
+ * 尽早移除不需要的列，减少数据传输
+ */
+std::shared_ptr<Query> Planner::optimize_projection_pushdown(std::shared_ptr<Query> query, Context *context) {
+    if (!query || !query->parse) {
+        return query;
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        return query;
+    }
+
+    // TODO: 实现投影下推逻辑
+    // 1. 分析SELECT列表中需要的列
+    // 2. 分析WHERE、GROUP BY、ORDER BY中引用的列
+    // 3. 确定每个表实际需要的列集合
+    // 4. 在表扫描阶段就只读取需要的列
+    // 5. 在连接操作中尽早移除不再需要的列
+
+    return query;
+}
+
+/**
+ * @brief 连接重排序优化
+ * 根据表大小和选择性重新排列连接顺序
+ */
+std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> query, Context *context) {
+    if (!query || !query->parse) {
+        return query;
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        return query;
+    }
+
+    // TODO: 实现连接重排序逻辑
+    // 1. 分析表的大小（行数统计）
+    // 2. 分析连接条件的选择性
+    // 3. 分析WHERE条件对各表的过滤效果
+    // 4. 使用动态规划或贪心算法找到最优连接顺序
+    // 5. 重新排列query->tables和相关的连接条件
+
+    return query;
 }
 
 
 /**
  * @brief select plan 生成
  *
- * @param sel_cols select plan 选取的列
- * @param tab_names select plan 目标的表
- * @param conds select plan 选取条件
+ * @param query 查询对象，包含解析后的AST和相关信息
+ * @param context 查询上下文
+ * @return std::shared_ptr<Plan> 生成的查询执行计划
  */
 std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query, Context *context) {
-    //逻辑优化
+    // 参数有效性检查
+    if (!query || !query->parse) {
+        throw RMDBError("Invalid query object");
+    }
+
+    auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    if (!select_stmt) {
+        throw RMDBError("Query is not a SELECT statement");
+    }
+
+    // 逻辑优化阶段
     query = logical_optimization(std::move(query), context);
 
-    //物理优化
+    // 物理优化阶段 - 生成基础的扫描和连接计划
     auto sel_cols = query->cols;
     std::shared_ptr<Plan> plannerRoot = physical_optimization(query, context);
-    plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot), 
-                                                        std::move(sel_cols));
+
+    // 聚合处理阶段
+    bool has_aggregation = false;
+    std::vector<std::shared_ptr<ast::Col>> agg_exprs;
+    std::vector<std::shared_ptr<ast::Col>> non_agg_exprs;
+
+    // 检查SELECT列表中的聚合表达式
+    for (const auto& expr : select_stmt->cols) {
+        if (auto col_expr = std::dynamic_pointer_cast<ast::Col>(expr)) {
+            if (col_expr->isAgg) {
+                has_aggregation = true;
+                
+                // 对聚合表达式中的列进行表名推断
+                if (col_expr->tab_name.empty() && col_expr->col_name != "*") {
+                    std::string inferred_tab_name;
+                    for (const auto& table_name : query->tables) {
+                        auto table_cols = sm_manager_->db_.get_table(table_name).cols;
+                        for (const auto& col_meta : table_cols) {
+                            if (col_meta.name == col_expr->col_name) {
+                                if (!inferred_tab_name.empty()) {
+                                    throw RMDBError("Ambiguous column name: " + col_expr->col_name);
+                                }
+                                inferred_tab_name = col_meta.tab_name;
+                            }
+                        }
+                    }
+                    if (inferred_tab_name.empty()) {
+                        throw RMDBError("Column not found: " + col_expr->col_name);
+                    }
+                    col_expr->tab_name = inferred_tab_name;
+                }
+                
+                agg_exprs.push_back(col_expr);
+            } else {
+                non_agg_exprs.push_back(col_expr);
+            }
+        }
+    }
+
+    // 验证GROUP BY语义正确性
+    if (select_stmt->has_group_by && select_stmt->group_by_clause) {
+        // 如果有GROUP BY，非聚合列必须出现在GROUP BY子句中
+        for (const auto& non_agg_col : non_agg_exprs) {
+            bool found_in_group_by = false;
+            for (const auto& group_col : select_stmt->group_by_clause->group_by_cols) {
+                if (non_agg_col->col_name == group_col->col_name &&
+                    non_agg_col->tab_name == group_col->tab_name) {
+                    found_in_group_by = true;
+                    break;
+                }
+            }
+            if (!found_in_group_by) {
+                throw RMDBError("Column '" + non_agg_col->col_name +
+                               "' must appear in GROUP BY clause or be used in an aggregate function");
+            }
+        }
+    }
+
+    // 如果需要聚合操作，添加聚合计划节点
+    if (has_aggregation || select_stmt->has_group_by) {
+        // 获取GROUP BY列和HAVING条件
+        std::vector<std::shared_ptr<ast::Col>> group_cols;
+        std::vector<std::shared_ptr<ast::BinaryExpr>> having_conds;
+
+        if (select_stmt->has_group_by && select_stmt->group_by_clause) {
+            group_cols = select_stmt->group_by_clause->group_by_cols;
+            
+            // 对GROUP BY列进行表名推断
+            for (auto& group_col : group_cols) {
+                if (group_col->tab_name.empty()) {
+                    // 从可用的表中推断表名
+                    std::string inferred_tab_name;
+                    for (const auto& table_name : query->tables) {
+                        auto table_cols = sm_manager_->db_.get_table(table_name).cols;
+                        for (const auto& col_meta : table_cols) {
+                            if (col_meta.name == group_col->col_name) {
+                                if (!inferred_tab_name.empty()) {
+                                    throw RMDBError("Ambiguous column name: " + group_col->col_name);
+                                }
+                                inferred_tab_name = col_meta.tab_name;
+                            }
+                        }
+                    }
+                    if (inferred_tab_name.empty()) {
+                        throw RMDBError("Column not found: " + group_col->col_name);
+                    }
+                    group_col->tab_name = inferred_tab_name;
+                }
+            }
+        }
+        
+        if (select_stmt->has_having && select_stmt->having_clause) {
+            having_conds = select_stmt->having_clause->conds;
+        }
+
+        plannerRoot = std::make_shared<AggregatePlan>(
+            std::move(plannerRoot),
+            agg_exprs,
+            group_cols,
+            having_conds,
+            select_stmt->has_group_by,
+            !having_conds.empty()
+        );
+    }
+
+    // 投影阶段 - 选择需要的列
+    std::vector<TabCol> projection_cols;
+    if (has_aggregation || select_stmt->has_group_by) {
+        // 对于聚合查询，构建与AggregateExecutor输出匹配的投影列
+        if (select_stmt->has_group_by && select_stmt->group_by_clause) {
+            // 添加GROUP BY列
+            for (const auto& group_col : select_stmt->group_by_clause->group_by_cols) {
+                projection_cols.push_back({group_col->tab_name, group_col->col_name});
+            }
+        }
+        // 添加聚合列
+        for (const auto& agg_expr : agg_exprs) {
+            std::string agg_col_name;
+            
+            // 如果有别名，使用别名作为列名
+            if (!agg_expr->alias.empty()) {
+                agg_col_name = agg_expr->alias;
+            } else {
+                // 否则使用聚合表达式作为列名
+                if (agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
+                    agg_col_name = "COUNT(*)";
+                } else {
+                    std::string agg_name;
+                    switch (agg_expr->aggType) {
+                        case ast::AggFuncType::COUNT: agg_name = "COUNT"; break;
+                        case ast::AggFuncType::MAX: agg_name = "MAX"; break;
+                        case ast::AggFuncType::MIN: agg_name = "MIN"; break;
+                        case ast::AggFuncType::SUM: agg_name = "SUM"; break;
+                        case ast::AggFuncType::AVG: agg_name = "AVG"; break;
+                    }
+                    agg_col_name = agg_name + "(" + agg_expr->col_name + ")";
+                }
+            }
+            projection_cols.push_back({"", agg_col_name});
+        }
+    } else {
+        projection_cols = std::move(sel_cols);
+    }
+    
+    plannerRoot = std::make_shared<ProjectionPlan>(
+        T_Projection,
+        std::move(plannerRoot),
+        std::move(projection_cols)
+    );
 
     return plannerRoot;
 }

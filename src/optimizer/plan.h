@@ -42,7 +42,8 @@ typedef enum PlanTag{
     T_NestLoop,
     T_SortMerge,    // sort merge join
     T_Sort,
-    T_Projection
+    T_Projection,
+    T_Aggregate
 } PlanTag;
 
 // 查询执行计划
@@ -209,4 +210,29 @@ class plannerInfo{
     std::vector<SetClause> set_clauses;
     plannerInfo(std::shared_ptr<ast::SelectStmt> parse_):parse(std::move(parse_)){}
 
+};
+
+class AggregatePlan : public Plan {
+public:
+    std::shared_ptr<Plan> prev_;
+    std::vector<std::shared_ptr<ast::Col>> agg_exprs_;
+    std::vector<std::shared_ptr<ast::Col>> group_by_cols_;
+    std::vector<std::shared_ptr<ast::BinaryExpr>> having_conds_;
+    bool has_group_by_;
+    bool has_having_;
+    
+    AggregatePlan(std::shared_ptr<Plan> prev,
+                 std::vector<std::shared_ptr<ast::Col>> agg_exprs,
+                 std::vector<std::shared_ptr<ast::Col>> group_by_cols,
+                 std::vector<std::shared_ptr<ast::BinaryExpr>> having_conds,
+                 bool has_group_by,
+                 bool has_having) {
+        tag = T_Aggregate;
+        prev_ = std::move(prev);
+        agg_exprs_ = std::move(agg_exprs);
+        group_by_cols_ = std::move(group_by_cols);
+        having_conds_ = std::move(having_conds);
+        has_group_by_ = has_group_by;
+        has_having_ = has_having;
+    }
 };
