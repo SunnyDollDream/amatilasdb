@@ -21,8 +21,14 @@ using namespace ast;
 %define parse.error verbose
 
 // keywords
-%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
+%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY IN
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT
+//AGG OPS
+%token AVG SUM COUNT MAX MIN
+%token AS
+//GROUP
+%token GROUP HAVING
+
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 
@@ -45,13 +51,24 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <sv_strs> tableList colNameList
 %type <sv_col> col
 %type <sv_cols> colList selector
+%type <sv_cols> group_by_list
 %type <sv_set_clause> setClause
 %type <sv_set_clauses> setClauses
 %type <sv_cond> condition
-%type <sv_conds> whereClause optWhereClause
+%type <sv_conds> whereClause optWhereClause havingClause
 %type <sv_orderby>  order_clause opt_order_clause
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
+
+//AGG
+%type <sv_agg_type> agg_type
+//GROUP BY
+%type <sv_group_by_Clause> optGroupClause
+%type <sv_cols> GroupColList
+//HAVING
+%type <sv_having_clause> optHavingClause
+%type <sv_conds> havingConditions
+
 
 %%
 start:
@@ -154,9 +171,9 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   SELECT selector FROM tableList optWhereClause opt_order_clause
+    |   SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause
     {
-        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6);
+        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7, $8);
     }
     ;
 
@@ -241,6 +258,47 @@ condition:
     }
     ;
 
+optGroupClause:
+    /* epsilon */ { $$ = nullptr; }
+    |
+    GROUP BY GroupColList
+    {
+       $$ = std::make_shared<GroupByClause>($3);
+    }
+    ;
+
+GroupColList:
+    col
+    {
+        $$ = std::vector<std::shared_ptr<Col>>{$1};
+    }
+    | GroupColList ',' col
+    {
+        $$.push_back($3);
+    }
+    ;
+
+optHavingClause:
+    /* epsilon */ { $$ = nullptr; }
+    |
+    HAVING havingConditions
+    {
+        $$ = std::make_shared<HavingClause>($2);
+    }
+    ;
+
+havingConditions:
+    condition
+    {
+        $$ = std::vector<std::shared_ptr<BinaryExpr>>{$1};
+    }
+    |
+    havingConditions AND condition
+    {
+        $$.push_back($3);
+    }
+    ;
+
 optWhereClause:
         /* epsilon */ { /* ignore*/ }
     |   WHERE whereClause
@@ -269,7 +327,64 @@ col:
     {
         $$ = std::make_shared<Col>("", $1);
     }
+    |   agg_type '(' colName ')'
+    {
+        $$ = std::make_shared<Col>("", $3, $1);
+    }
+    |   agg_type '(' tbName '.' colName ')'
+    {
+        $$ = std::make_shared<Col>("", $5, $1);
+    }
+    |   agg_type '(' '*' ')'
+    {
+        $$ = std::make_shared<Col>("", "*", $1);
+    }
+    |   tbName '.' colName AS colName
+    {
+        $$ = std::make_shared<Col>($1, $3, $5);
+    }
+    |   colName AS colName
+    {
+        $$ = std::make_shared<Col>("", $1, $3);
+    }
+    |   agg_type '(' colName ')' AS colName
+    {
+        $$ = std::make_shared<Col>("", $3, $1, $6);
+    }
+    |   agg_type '(' tbName '.' colName ')' AS colName
+    {
+        $$ = std::make_shared<Col>("", $5, $1, $8);
+    }
+    |   agg_type '(' '*' ')' AS colName
+    {
+        $$ = std::make_shared<Col>("", "*", $1, $6);
+    }
     ;
+
+// 定义聚合函数的规则
+agg_type:
+    SUM
+    {
+        $$ = AggFuncType::SUM;
+    }
+    | COUNT
+    {
+        $$ = AggFuncType::COUNT;
+    }
+    | MIN
+    {
+        $$ = AggFuncType::MIN;
+    }
+    | MAX
+    {
+        $$ = AggFuncType::MAX;
+    }
+    | AVG
+    {
+        $$ = AggFuncType::AVG;
+    }
+    ;
+
 
 colList:
         col
