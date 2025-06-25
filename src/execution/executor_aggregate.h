@@ -93,8 +93,27 @@ public:
                 }
             }
             meta.tab_name = ""; // 聚合结果没有表名
-            meta.type = ColType::TYPE_INT; // Default to int, may need adjustment
-            meta.len = sizeof(int);
+            
+            // 根据聚合函数类型和目标列类型设置结果类型
+            if (agg_expr->aggType == ast::AggFuncType::COUNT || agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
+                meta.type = ColType::TYPE_INT;
+                meta.len = sizeof(int);
+            } else if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
+                // 对于其他聚合函数，需要根据目标列的类型确定结果类型
+                TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
+                ColMeta col_meta = prev_->get_col_offset(target_col);
+                if (col_meta.type == TYPE_FLOAT) {
+                    meta.type = ColType::TYPE_FLOAT;
+                    meta.len = sizeof(float);
+                } else {
+                    meta.type = ColType::TYPE_INT;
+                    meta.len = sizeof(int);
+                }
+            } else {
+                meta.type = ColType::TYPE_INT;
+                meta.len = sizeof(int);
+            }
+            
             meta.offset = offset;
             offset += meta.len;
             cols_.push_back(meta);

@@ -179,7 +179,7 @@ namespace ast {
         Col(std::string tab_name_, std::string col_name_, AggFuncType type_, std::string alias_) :
                 tab_name(std::move(tab_name_)), col_name(std::move(col_name_)), alias(std::move(alias_)) {
             isAgg = true;
-            if (col_name_ == "*") {
+            if (col_name_ == "*" ) {
                 aggType = AggFuncType::COUNT_ALL;
             } else {
                 aggType = type_;
