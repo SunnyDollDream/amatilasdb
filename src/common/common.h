@@ -45,6 +45,13 @@ struct Value {
         }
         return float_val;
     }
+    //2t 拿到的是一个Value对象，调用此函数获取float部分
+    float get_int() const {
+        if (type != TYPE_INT) {
+            throw InternalError("Value type is not INT");
+        }
+        return int_val;
+    }
 
     void set_int(int int_val_) {
         type = TYPE_INT;

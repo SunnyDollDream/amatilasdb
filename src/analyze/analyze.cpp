@@ -206,7 +206,7 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
         // 2t 如果判断where 1 = 1.0 左右两边类型不一致
         if (lhs_type != rhs_type) {
             // 处理: int和float也要能比较 整数的float转int 当右操作数是值且类型为float时
-            if (lhs_type == TYPE_FLOAT && rhs_type == TYPE_INT && cond.is_rhs_val) {
+            if (lhs_type == TYPE_INT && rhs_type == TYPE_FLOAT && cond.is_rhs_val) {
                 // 检查值是否为整数
                 float rhs_float = cond.rhs_val.get_float();
                 if (rhs_float == static_cast<float>(static_cast<int>(rhs_float))) {
@@ -216,15 +216,20 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
                 } else {
                     throw IncompatibleTypeError(coltype2str(lhs_type), coltype2str(rhs_type));
                 }
-            }
-            else
-            {
+            } else if (lhs_type == TYPE_FLOAT && rhs_type == TYPE_INT && cond.is_rhs_val) {
+
+                cond.rhs_val.set_float(static_cast<float>(cond.rhs_val.get_int()));
+                rhs_type = TYPE_FLOAT;
+
+            } else {
                 // 再不一致就抛异常了
                 throw IncompatibleTypeError(coltype2str(lhs_type), coltype2str(rhs_type));
             }
         }
     }
+
 }
+
 
 Value Analyze::convert_sv_value(const std::shared_ptr<ast::Value> &sv_val) {
     Value val;
