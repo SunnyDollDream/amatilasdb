@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include <sstream>
 #include <climits>
 #include <algorithm>
+#include <limits>
 
 void AggregateExecutor::computeAggregates() {
     std::map<std::string, std::map<std::string, Value>> groups;
@@ -49,13 +50,44 @@ void AggregateExecutor::computeAggregates() {
                         break;
                     case ast::AggFuncType::SUM:
                     case ast::AggFuncType::AVG:
-                        group_agg_values[group_key][i].set_int(0);
+                        // 根据目标列的类型初始化
+                        if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
+                            TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
+                            ColMeta col_meta = prev_->get_col_offset(target_col);
+                            if (col_meta.type == TYPE_FLOAT) {
+                                group_agg_values[group_key][i].set_float(0.0f);
+                            } else {
+                                group_agg_values[group_key][i].set_int(0);
+                            }
+                        } else {
+                            group_agg_values[group_key][i].set_int(0);
+                        }
                         break;
                     case ast::AggFuncType::MAX:
-                        group_agg_values[group_key][i].set_int(INT_MIN);
+                        if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
+                            TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
+                            ColMeta col_meta = prev_->get_col_offset(target_col);
+                            if (col_meta.type == TYPE_FLOAT) {
+                                group_agg_values[group_key][i].set_float(-std::numeric_limits<float>::infinity());
+                            } else {
+                                group_agg_values[group_key][i].set_int(INT_MIN);
+                            }
+                        } else {
+                            group_agg_values[group_key][i].set_int(INT_MIN);
+                        }
                         break;
                     case ast::AggFuncType::MIN:
-                        group_agg_values[group_key][i].set_int(INT_MAX);
+                        if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
+                            TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
+                            ColMeta col_meta = prev_->get_col_offset(target_col);
+                            if (col_meta.type == TYPE_FLOAT) {
+                                group_agg_values[group_key][i].set_float(std::numeric_limits<float>::infinity());
+                            } else {
+                                group_agg_values[group_key][i].set_int(INT_MAX);
+                            }
+                        } else {
+                            group_agg_values[group_key][i].set_int(INT_MAX);
+                        }
                         break;
                 }
             }
@@ -78,7 +110,7 @@ void AggregateExecutor::computeAggregates() {
                 }
             } else {
                 // Get column value for other aggregates
-                if (agg_expr->col_name.empty()) continue;
+                if (agg_expr->col_name.empty() || agg_expr->col_name == "*") continue;
                 
                 // Find column in record and extract actual value
                 TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
@@ -105,22 +137,41 @@ void AggregateExecutor::computeAggregates() {
                 switch (agg_expr->aggType) {
                     case ast::AggFuncType::SUM:
                     case ast::AggFuncType::AVG: {
-                        int current_sum = group_agg_values[group_key][i].int_val;
-                        group_agg_values[group_key][i].set_int(current_sum + col_value.int_val);
+                        if (col_meta.type == TYPE_FLOAT) {
+                            float current_sum = group_agg_values[group_key][i].float_val;
+                            group_agg_values[group_key][i].set_float(current_sum + col_value.float_val);
+                        } else {
+                            int current_sum = group_agg_values[group_key][i].int_val;
+                            group_agg_values[group_key][i].set_int(current_sum + col_value.int_val);
+                        }
                         group_counts[group_key][i]++;
                         break;
                     }
                     case ast::AggFuncType::MAX: {
-                        int current_max = group_agg_values[group_key][i].int_val;
-                        if (col_value.int_val > current_max) {
-                            group_agg_values[group_key][i] = col_value;
+                        if (col_meta.type == TYPE_FLOAT) {
+                            float current_max = group_agg_values[group_key][i].float_val;
+                            if (col_value.float_val > current_max) {
+                                group_agg_values[group_key][i] = col_value;
+                            }
+                        } else {
+                            int current_max = group_agg_values[group_key][i].int_val;
+                            if (col_value.int_val > current_max) {
+                                group_agg_values[group_key][i] = col_value;
+                            }
                         }
                         break;
                     }
                     case ast::AggFuncType::MIN: {
-                        int current_min = group_agg_values[group_key][i].int_val;
-                        if (col_value.int_val < current_min) {
-                            group_agg_values[group_key][i] = col_value;
+                        if (col_meta.type == TYPE_FLOAT) {
+                            float current_min = group_agg_values[group_key][i].float_val;
+                            if (col_value.float_val < current_min) {
+                                group_agg_values[group_key][i] = col_value;
+                            }
+                        } else {
+                            int current_min = group_agg_values[group_key][i].int_val;
+                            if (col_value.int_val < current_min) {
+                                group_agg_values[group_key][i] = col_value;
+                            }
                         }
                         break;
                     }
@@ -142,8 +193,31 @@ void AggregateExecutor::computeAggregates() {
             continue;
         }
         
-        // Create result record
-        RmRecord result_record(cols_.size() * sizeof(int)); // Simplified size calculation
+        // Create result record - 需要根据实际列类型计算大小
+        size_t record_size = 0;
+        if (has_group_by_) {
+            for (size_t i = 0; i < group_by_cols_.size(); i++) {
+                record_size += sizeof(int); // 简化处理，假设group by列都是int
+            }
+        }
+        for (size_t i = 0; i < agg_exprs_.size(); i++) {
+            auto& agg_expr = agg_exprs_[i];
+            if (agg_expr->aggType == ast::AggFuncType::COUNT || agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
+                record_size += sizeof(int);
+            } else if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
+                TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
+                ColMeta col_meta = prev_->get_col_offset(target_col);
+                if (col_meta.type == TYPE_FLOAT) {
+                    record_size += sizeof(float);
+                } else {
+                    record_size += sizeof(int);
+                }
+            } else {
+                record_size += sizeof(int);
+            }
+        }
+        
+        RmRecord result_record(record_size);
         char* data = result_record.data;
         size_t offset = 0;
         
@@ -160,19 +234,45 @@ void AggregateExecutor::computeAggregates() {
         // Add aggregate results
         for (size_t i = 0; i < agg_exprs_.size(); i++) {
             auto& agg_expr = agg_exprs_[i];
-            int result_value;
             
             if (agg_expr->aggType == ast::AggFuncType::AVG) {
                 // Calculate average
-                int sum = group_agg_values[group_key][i].int_val;
                 int count = group_counts[group_key][i];
-                result_value = count > 0 ? sum / count : 0;
+                if (count > 0) {
+                    if (group_agg_values[group_key][i].type == TYPE_FLOAT) {
+                        float sum = group_agg_values[group_key][i].float_val;
+                        float avg = sum / count;
+                        memcpy(data + offset, &avg, sizeof(float));
+                        offset += sizeof(float);
+                    } else {
+                        int sum = group_agg_values[group_key][i].int_val;
+                        int avg = sum / count;
+                        memcpy(data + offset, &avg, sizeof(int));
+                        offset += sizeof(int);
+                    }
+                } else {
+                    if (group_agg_values[group_key][i].type == TYPE_FLOAT) {
+                        float zero = 0.0f;
+                        memcpy(data + offset, &zero, sizeof(float));
+                        offset += sizeof(float);
+                    } else {
+                        int zero = 0;
+                        memcpy(data + offset, &zero, sizeof(int));
+                        offset += sizeof(int);
+                    }
+                }
             } else {
-                result_value = group_agg_values[group_key][i].int_val;
+                // 其他聚合函数直接写入结果
+                if (group_agg_values[group_key][i].type == TYPE_FLOAT) {
+                    float result_value = group_agg_values[group_key][i].float_val;
+                    memcpy(data + offset, &result_value, sizeof(float));
+                    offset += sizeof(float);
+                } else {
+                    int result_value = group_agg_values[group_key][i].int_val;
+                    memcpy(data + offset, &result_value, sizeof(int));
+                    offset += sizeof(int);
+                }
             }
-            
-            memcpy(data + offset, &result_value, sizeof(int));
-            offset += sizeof(int);
         }
         
         result_records_.push_back(result_record);

@@ -490,12 +490,17 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
                     std::string inferred_tab_name;
                     for (const auto& table_name : query->tables) {
                         auto table_cols = sm_manager_->db_.get_table(table_name).cols;
-                        for (const auto& col_meta : table_cols) {
-                            if (col_meta.name == col_expr->col_name) {
-                                if (!inferred_tab_name.empty()) {
-                                    throw RMDBError("Ambiguous column name: " + col_expr->col_name);
+                        if(!table_cols.empty() && col_expr->col_name.empty()){
+                            inferred_tab_name = table_cols.front().tab_name;
+                            col_expr->col_name = table_cols.front().name;
+                        } else{
+                            for (const auto& col_meta : table_cols) {
+                                if (col_meta.name == col_expr->col_name) {
+                                    if (!inferred_tab_name.empty()) {
+                                        throw RMDBError("Ambiguous column name: " + col_expr->col_name);
+                                    }
+                                    inferred_tab_name = col_meta.tab_name;
                                 }
-                                inferred_tab_name = col_meta.tab_name;
                             }
                         }
                     }
