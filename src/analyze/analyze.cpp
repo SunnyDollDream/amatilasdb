@@ -27,9 +27,11 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         // 处理target list，再target list中添加上表名，例如 a.id
         for (auto &sv_sel_col: x->cols) {
             TabCol sel_col = {.tab_name = sv_sel_col->tab_name, .col_name = sv_sel_col->col_name};
-            if (!sel_col.tab_name.empty() && !sel_col.col_name.empty()) {
-                query->cols.push_back(sel_col);
-            }
+//            if (!sel_col.tab_name.empty() && !sel_col.col_name.empty()) {
+//                query->cols.push_back(sel_col);
+//            }
+            query->cols.push_back(sel_col);
+
         }
 
         std::vector<ColMeta> all_cols;
