@@ -119,36 +119,37 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
         
         switch (type) {
             case WType::INSERT_TUPLE:
-                // 回滚插入：删除插入的记录和对应的索引项
-                fh->delete_record(rid, nullptr);
+                // 回滚插入：先删除索引项，再删除记录
                 // 删除索引项
-                for(size_t i = 0; i < tab_meta.indexes.size(); ++i) {
-                    auto& index = tab_meta.indexes[i];
-                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
+                for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
+                    auto& index = tab_meta.indexes[idx];
+                    auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
                     char* key = new char[index.col_tot_len];
                     int offset = 0;
                     for(int j = 0; j < index.col_num; ++j) {
                         memcpy(key + offset, write_record->GetRecord().data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
-                    ih->delete_entry(key, txn);
+                    index_handle->delete_entry(key, txn);
                     delete[] key;
                 }
+                // 删除记录
+                fh->delete_record(rid, nullptr);
                 break;
             case WType::DELETE_TUPLE:
                 // 回滚删除：重新插入删除的记录和对应的索引项
                 fh->insert_record(rid, write_record->GetRecord().data);
                 // 重新插入索引项
-                for(size_t i = 0; i < tab_meta.indexes.size(); ++i) {
-                    auto& index = tab_meta.indexes[i];
-                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
+                for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
+                    auto& index = tab_meta.indexes[idx];
+                    auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
                     char* key = new char[index.col_tot_len];
                     int offset = 0;
                     for(int j = 0; j < index.col_num; ++j) {
                         memcpy(key + offset, write_record->GetRecord().data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
-                    ih->insert_entry(key, rid, txn);
+                    index_handle->insert_entry(key, rid, txn);
                     delete[] key;
                 }
                 break;
@@ -156,12 +157,10 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 // 回滚更新：恢复原来的记录
                 // 首先需要获取当前记录用于删除索引
                 auto current_record = fh->get_record(rid, nullptr);
-                // 更新记录
-                fh->update_record(rid, write_record->GetRecord().data, nullptr);
                 // 更新索引：删除旧索引项，插入新索引项
-                for(size_t i = 0; i < tab_meta.indexes.size(); ++i) {
-                    auto& index = tab_meta.indexes[i];
-                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
+                for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
+                    auto& index = tab_meta.indexes[idx];
+                    auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
                     
                     // 删除当前记录的索引项
                     char* old_key = new char[index.col_tot_len];
@@ -170,7 +169,7 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                         memcpy(old_key + offset, current_record->data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
-                    ih->delete_entry(old_key, txn);
+                    index_handle->delete_entry(old_key, txn);
                     delete[] old_key;
                     
                     // 插入恢复后记录的索引项
@@ -180,9 +179,11 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                         memcpy(new_key + offset, write_record->GetRecord().data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
-                    ih->insert_entry(new_key, rid, txn);
+                    index_handle->insert_entry(new_key, rid, txn);
                     delete[] new_key;
                 }
+                // 更新记录
+                fh->update_record(rid, write_record->GetRecord().data, nullptr);
                 break;
         }
     }
