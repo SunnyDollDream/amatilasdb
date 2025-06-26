@@ -27,9 +27,6 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         // 处理target list，再target list中添加上表名，例如 a.id
         for (auto &sv_sel_col: x->cols) {
             TabCol sel_col = {.tab_name = sv_sel_col->tab_name, .col_name = sv_sel_col->col_name};
-//            if (!sel_col.tab_name.empty() && !sel_col.col_name.empty()) {
-//                query->cols.push_back(sel_col);
-//            }
             query->cols.push_back(sel_col);
 
         }
@@ -52,7 +49,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         get_clause(x->conds, query->conds);
         check_clause(query->tables, query->conds);
     } else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse)) {
-        // 2t 实现update语法分析
+        // 2t 实现update语法分析///////////////////////////
+
 
         /** TODO: */
         // 拿到表名
@@ -93,14 +91,46 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         get_clause(x->conds, query->conds);
         // 确认查询条件有效
         check_clause(query->tables, query->conds);
+        ///////////////////////////////////////////////////////////////
+
     } else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(parse)) {
         // 处理where条件
         get_clause(x->conds, query->conds);
         check_clause({x->tab_name}, query->conds);
     } else if (auto x = std::dynamic_pointer_cast<ast::InsertStmt>(parse)) {
-        // 处理insert 的values值
-        for (auto &sv_val: x->vals) {
-            query->values.push_back(convert_sv_value(sv_val));
+        //         // 处理insert 的values值
+        // for (auto &sv_val: x->vals) {
+        //     query->values.push_back(convert_sv_value(sv_val));
+        // }
+
+        //2t 使得类型你不同仍可操作
+        // Get table metadata
+        TabMeta &tab = sm_manager_->db_.get_table(x->tab_name);
+        // Check value count
+        if (x->vals.size() != tab.cols.size()) {
+            throw IncompatibleCountError("Column count doesn't match value count");
+        }
+        //处理insert 的values值
+        for (size_t i = 0; i < x->vals.size(); i++) {
+            auto &col = tab.cols[i];
+            auto val = convert_sv_value(x->vals[i]);
+            if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
+
+                val.set_float(static_cast<float>(val.get_int()));
+
+                val.type = TYPE_FLOAT;
+            }
+            else if (col.type == TYPE_INT && val.type == TYPE_FLOAT) {
+             //TODO: 字段是int 但是值是float 则将float转为int
+
+            }
+            if (col.type != val.type) {
+                throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
+            }
+
+            query->values.push_back(val);
+
+
         }
     } else {
         // do nothing
@@ -205,7 +235,8 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
             rhs_type = rhs_col->type;
         }
 
-        // 2t 如果判断where 1 = 1.0 左右两边类型不一致
+        // 2t
+        // 如果判断where 1 = 1.0 左右两边类型不一致
         if (lhs_type != rhs_type) {
             // 处理: int和float也要能比较 整数的float转int 当右操作数是值且类型为float时
             if (lhs_type == TYPE_INT && rhs_type == TYPE_FLOAT && cond.is_rhs_val) {
@@ -228,6 +259,8 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
                 throw IncompatibleTypeError(coltype2str(lhs_type), coltype2str(rhs_type));
             }
         }
+        //
+
     }
 
 }
