@@ -58,7 +58,18 @@ AggregateExecutor::AggregateExecutor(std::unique_ptr<AbstractExecutor> prev,
         aggMeta.ag_type = aCol->aggType;
         colMeta.offset = offset;
         
-        if (aCol->col_name != "*") {
+        if (aCol->aggType == ast::AggFuncType::COUNT_ALL || aCol->col_name == "*") {
+            // 对于COUNT(*)，设置虚拟列信息，不调用get_col_offset
+            aggMeta.ag_type = ast::AggFuncType::COUNT_ALL;
+            aggMeta.col.name = "*";
+            aggMeta.col.tab_name = "*";
+            aggMeta.col.type = TYPE_INT;
+            aggMeta.col.len = sizeof(int);
+            aggMeta.col.offset = 0;
+            
+            colMeta.tab_name = "*";
+            colMeta.name = "*";
+        } else {
             // 提取实际列名（去除聚合函数包装）
             std::string actual_col_name = aCol->col_name;
             if (actual_col_name.find('(') != std::string::npos && actual_col_name.find(')') != std::string::npos) {
@@ -77,10 +88,6 @@ AggregateExecutor::AggregateExecutor(std::unique_ptr<AbstractExecutor> prev,
             
             colMeta.tab_name = aCol->tab_name;
             colMeta.name = actual_col_name;
-        } else {
-            aggMeta.ag_type = ast::AggFuncType::COUNT_ALL;
-            colMeta.tab_name = "*";
-            colMeta.name = "*";
         }
         
         // 处理别名
@@ -124,7 +131,15 @@ AggregateExecutor::AggregateExecutor(std::unique_ptr<AbstractExecutor> prev,
                 havingCondition.is_agg = true;
                 aggMeta.ag_type = lhs_col->aggType;
                 
-                if (lhs_col->col_name != "*") {
+                if (lhs_col->aggType == ast::AggFuncType::COUNT_ALL || lhs_col->col_name == "*") {
+                    // 对于COUNT(*)，设置虚拟列信息，不调用get_col_offset
+                    aggMeta.ag_type = ast::AggFuncType::COUNT_ALL;
+                    aggMeta.col.name = "*";
+                    aggMeta.col.tab_name = "*";
+                    aggMeta.col.type = TYPE_INT;
+                    aggMeta.col.len = sizeof(int);
+                    aggMeta.col.offset = 0;
+                } else {
                     std::string actual_col_name = lhs_col->col_name;
                     if (actual_col_name.find('(') != std::string::npos && actual_col_name.find(')') != std::string::npos) {
                         size_t start = actual_col_name.find('(') + 1;
@@ -141,13 +156,6 @@ AggregateExecutor::AggregateExecutor(std::unique_ptr<AbstractExecutor> prev,
                         aggMeta.ag_type != ast::AggFuncType::COUNT_ALL) {
                         throw IncompatibleTypeError(coltype2str(aggMeta.col.type), "aggregate function");
                     }
-                } else {
-                    aggMeta.ag_type = ast::AggFuncType::COUNT_ALL;
-                    // 为COUNT(*)设置虚拟列信息
-                    aggMeta.col.name = "*";
-                    aggMeta.col.tab_name = "*";
-                    aggMeta.col.type = TYPE_INT;
-                    aggMeta.col.len = sizeof(int);
                 }
             }
         }
@@ -449,27 +457,35 @@ void AggregateExecutor::MergeKeyAndResult(const std::vector<Value>& key, const s
         const AggValue& aggVal = result[i];
         const AggColMeta& aggMeta = aggMetas[i];
         
-        switch (aggMeta.col.type) {
-            case TYPE_INT:
-                if (aggMeta.ag_type == ast::AggFuncType::AVG) {
-                    // AVG需要计算平均值
+        // 根据聚合函数类型处理结果
+        switch (aggMeta.ag_type) {
+            case ast::AggFuncType::COUNT:
+            case ast::AggFuncType::COUNT_ALL:
+                *(int*)(data + offset) = aggVal.int_val;
+                break;
+            case ast::AggFuncType::AVG:
+                if (aggMeta.col.type == TYPE_INT) {
                     float avg_val = static_cast<float>(aggVal.int_val) / aggVal.count;
                     *(float*)(data + offset) = avg_val;
                 } else {
-                    *(int*)(data + offset) = aggVal.int_val;
-                }
-                break;
-            case TYPE_FLOAT:
-                if (aggMeta.ag_type == ast::AggFuncType::AVG) {
-                    // AVG需要计算平均值
                     float avg_val = aggVal.float_val / aggVal.count;
                     *(float*)(data + offset) = avg_val;
-                } else {
-                    *(float*)(data + offset) = aggVal.float_val;
                 }
                 break;
-            case TYPE_STRING:
-                memcpy(data + offset, aggVal.str_val.c_str(), aggMeta.col.len);
+            case ast::AggFuncType::SUM:
+            case ast::AggFuncType::MIN:
+            case ast::AggFuncType::MAX:
+                switch (aggMeta.col.type) {
+                    case TYPE_INT:
+                        *(int*)(data + offset) = aggVal.int_val;
+                        break;
+                    case TYPE_FLOAT:
+                        *(float*)(data + offset) = aggVal.float_val;
+                        break;
+                    case TYPE_STRING:
+                        memcpy(data + offset, aggVal.str_val.c_str(), aggMeta.col.len);
+                        break;
+                }
                 break;
         }
         // 根据聚合类型计算结果长度

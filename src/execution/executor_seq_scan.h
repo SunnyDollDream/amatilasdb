@@ -165,13 +165,7 @@ public:
 
     ColMeta get_col_offset(const TabCol &target) override
     {
-        std::cout << "DEBUG SEQ SCAN: Looking for tab_name='" << target.tab_name << "', col_name='" << target.col_name << "'" << std::endl;
-        std::cout << "DEBUG SEQ SCAN: Available columns:" << std::endl;
-        for (const auto& col : cols_) {
-            std::cout << "  - tab_name='" << col.tab_name << "', col_name='" << col.name << "'" << std::endl;
-        }
         auto pos = get_col(cols(), target);
-
         return *pos;
     }
 

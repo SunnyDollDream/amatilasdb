@@ -337,7 +337,7 @@ col:
     }
     |   agg_type '(' '*' ')'
     {
-        $$ = std::make_shared<Col>("", "", $1);
+        $$ = std::make_shared<Col>("", "*", $1);
     }
     |   tbName '.' colName AS colName
     {
@@ -357,7 +357,7 @@ col:
     }
     |   agg_type '(' '*' ')' AS colName
     {
-        $$ = std::make_shared<Col>("", "", $1, $6);
+        $$ = std::make_shared<Col>("", "*", $1, $6);
     }
     ;
 

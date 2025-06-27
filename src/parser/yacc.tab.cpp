@@ -2082,7 +2082,7 @@ yyreduce:
   case 57: /* col: agg_type '(' '*' ')'  */
 #line 339 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
-        (yyval.sv_col) = std::make_shared<Col>("", "", (yyvsp[-3].sv_agg_type));
+        (yyval.sv_col) = std::make_shared<Col>("", "*", (yyvsp[-3].sv_agg_type));
     }
 #line 2088 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
@@ -2122,7 +2122,7 @@ yyreduce:
   case 62: /* col: agg_type '(' '*' ')' AS colName  */
 #line 359 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
-        (yyval.sv_col) = std::make_shared<Col>("", "", (yyvsp[-5].sv_agg_type), (yyvsp[0].sv_str));
+        (yyval.sv_col) = std::make_shared<Col>("", "*", (yyvsp[-5].sv_agg_type), (yyvsp[0].sv_str));
     }
 #line 2128 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;

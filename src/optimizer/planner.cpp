@@ -482,16 +482,14 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     // 检查SELECT列表中的聚合表达式
     for (const auto& expr : select_stmt->cols) {
         if (auto col_expr = std::dynamic_pointer_cast<ast::Col>(expr)) {
-            // 调试信息
-            std::cout << "DEBUG: Processing column: tab_name='" << col_expr->tab_name 
-                      << "', col_name='" << col_expr->col_name 
-                      << "', isAgg=" << col_expr->isAgg << std::endl;
+
             
             if (col_expr->isAgg) {
                 has_aggregation = true;
                 
-                // 对聚合表达式中的列进行表名推断
-                if (col_expr->tab_name.empty() && col_expr->col_name != "*" && !col_expr->col_name.empty()) {
+                // 对聚合表达式中的列进行表名推断（跳过COUNT(*)）
+                if (col_expr->aggType != ast::AggFuncType::COUNT_ALL && 
+                    col_expr->tab_name.empty() && col_expr->col_name != "*" && !col_expr->col_name.empty()) {
                     std::string inferred_tab_name;
                     for (const auto& table_name : query->tables) {
                         auto table_cols = sm_manager_->db_.get_table(table_name).cols;
@@ -573,12 +571,31 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
             having_conds = select_stmt->having_clause->conds;
             
             // 处理HAVING条件中的别名解析
-            for (auto& having_cond : having_conds) {
+            for (size_t i = 0; i < having_conds.size(); i++) {
+                auto& having_cond = having_conds[i];
                 auto& lhs_col = having_cond->lhs;
                 
                 // 如果已经是聚合函数，跳过处理
                 if (lhs_col->isAgg) {
                     continue;
+                }
+                
+                // 特殊处理COUNT(*)的情况：col_name为空但应该是聚合函数
+                if (lhs_col->col_name.empty() && lhs_col->tab_name.empty()) {
+                    // 这可能是COUNT(*)，检查是否在聚合表达式中
+                    bool found_count_all = false;
+                    for (const auto& agg_expr : agg_exprs) {
+                        if (agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
+                            lhs_col->isAgg = true;
+                            lhs_col->aggType = ast::AggFuncType::COUNT_ALL;
+                            lhs_col->col_name = "*";
+                            found_count_all = true;
+                            break;
+                        }
+                    }
+                    if (found_count_all) {
+                        continue;
+                    }
                 }
                 
                 // 检查左侧列是否是别名
