@@ -38,37 +38,28 @@ struct Value {
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 
-    // 默认构造函数
-    Value() : type(TYPE_INT), int_val(0) {}
+    Value() {
+        type = TYPE_INT;
+        int_val = 0;
+    }
 
-    // 带参数的构造函数
-    Value(ColType t, char* data, size_t len) : type(t) {
-        switch (t) {
+    Value(ColType type_, char *val, int len) {
+        type = type_;
+        switch (type) {
             case TYPE_INT:
-                int_val = *(int*)data;
+                assert(len == sizeof(int));
+                int_val = *(int *) (val);
                 break;
             case TYPE_FLOAT:
-                float_val = *(float*)data;
+                assert(len == sizeof(float));
+                float_val = *(float *) (val);
                 break;
             case TYPE_STRING:
-                str_val = std::string(data, len);
+                str_val = std::string(val, len);
+                break;
+            default:
                 break;
         }
-    }
-
-    //2t 拿到的是一个Value对象，调用此函数获取float部分
-    float get_float() const {
-        if (type != TYPE_FLOAT) {
-            throw InternalError("Value type is not FLOAT");
-        }
-        return float_val;
-    }
-    //2t 拿到的是一个Value对象，调用此函数获取float部分
-    float get_int() const {
-        if (type != TYPE_INT) {
-            throw InternalError("Value type is not INT");
-        }
-        return int_val;
     }
 
     void set_int(int int_val_) {
@@ -86,17 +77,58 @@ struct Value {
         str_val = std::move(str_val_);
     }
 
-    size_t get_len() const {
+    float get_float() {
+        if (type == TYPE_INT) {
+            return (float) int_val;
+        }
+        return float_val;
+    }
+
+    int get_int() {
+        if (type == TYPE_FLOAT) {
+            return (int) float_val;
+        }
+        return int_val;
+    }
+
+    size_t get_len() {
+        if (type == TYPE_INT) {
+            return sizeof(int);
+        } else if (type == TYPE_FLOAT) {
+            return sizeof(float);
+        } else if (type == TYPE_STRING) {
+            return str_val.size();
+        }
+        return 0;
+    }
+
+    char* get_data() {
+        if (type == TYPE_INT) {
+            return (char*)&int_val;
+        } else if (type == TYPE_FLOAT) {
+            return (char*)&float_val;
+        } else if (type == TYPE_STRING) {
+            return (char*)str_val.c_str();
+        }
+        return nullptr;
+    }
+
+    std::size_t hash() const {
+        std::size_t seed = 0;
         switch (type) {
             case TYPE_INT:
-                return sizeof(int);
+                seed ^= std::hash<int>{}(int_val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+                break;
             case TYPE_FLOAT:
-                return sizeof(float);
+                seed ^= std::hash<float>{}(float_val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+                break;
             case TYPE_STRING:
-                return str_val.length();
+                seed ^= std::hash<std::string>{}(str_val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+                break;
             default:
-                return 0;
+                break;
         }
+        return seed;
     }
 
     void init_raw(int len) {
