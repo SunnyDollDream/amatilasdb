@@ -143,6 +143,11 @@ AggregateExecutor::AggregateExecutor(std::unique_ptr<AbstractExecutor> prev,
                     }
                 } else {
                     aggMeta.ag_type = ast::AggFuncType::COUNT_ALL;
+                    // 为COUNT(*)设置虚拟列信息
+                    aggMeta.col.name = "*";
+                    aggMeta.col.tab_name = "*";
+                    aggMeta.col.type = TYPE_INT;
+                    aggMeta.col.len = sizeof(int);
                 }
             }
         }
@@ -323,7 +328,15 @@ void AggregateExecutor::ProcessTuple(std::unique_ptr<RmRecord> &tuple) {
 }
 
 void AggregateExecutor::CalculateAggValue(const AggColMeta &aggMeta, AggValue& res) {
-    char* data = dataMap[aggMeta.col.name];
+    char* data = nullptr;
+    
+    // 对于COUNT(*)，不需要访问具体列数据
+    if (aggMeta.ag_type != ast::AggFuncType::COUNT_ALL && aggMeta.col.name != "*" && !aggMeta.col.name.empty()) {
+        auto it = dataMap.find(aggMeta.col.name);
+        if (it != dataMap.end()) {
+            data = it->second;
+        }
+    }
     
     switch (aggMeta.ag_type) {
         case ast::AggFuncType::COUNT:
