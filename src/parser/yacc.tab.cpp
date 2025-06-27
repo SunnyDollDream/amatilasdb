@@ -2114,7 +2114,7 @@ yyreduce:
   case 61: /* col: agg_type '(' tbName '.' colName ')' AS colName  */
 #line 355 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
-        (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[-3].sv_str), (yyvsp[-7].sv_agg_type), (yyvsp[0].sv_str));
+        (yyval.sv_col) = std::make_shared<Col>((yyvsp[-5].sv_str), (yyvsp[-3].sv_str), (yyvsp[-7].sv_agg_type), (yyvsp[0].sv_str));
     }
 #line 2120 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;

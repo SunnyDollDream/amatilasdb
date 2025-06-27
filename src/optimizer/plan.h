@@ -218,6 +218,7 @@ public:
     std::vector<std::shared_ptr<ast::Col>> agg_exprs_;
     std::vector<std::shared_ptr<ast::Col>> group_by_cols_;
     std::vector<std::shared_ptr<ast::BinaryExpr>> having_conds_;
+    std::vector<std::shared_ptr<ast::Col>> select_cols_;
     bool has_group_by_;
     bool has_having_;
     
@@ -225,6 +226,7 @@ public:
                  std::vector<std::shared_ptr<ast::Col>> agg_exprs,
                  std::vector<std::shared_ptr<ast::Col>> group_by_cols,
                  std::vector<std::shared_ptr<ast::BinaryExpr>> having_conds,
+                 std::vector<std::shared_ptr<ast::Col>> select_cols,
                  bool has_group_by,
                  bool has_having) {
         tag = T_Aggregate;
@@ -232,6 +234,7 @@ public:
         agg_exprs_ = std::move(agg_exprs);
         group_by_cols_ = std::move(group_by_cols);
         having_conds_ = std::move(having_conds);
+        select_cols_ = std::move(select_cols);
         has_group_by_ = has_group_by;
         has_having_ = has_having;
     }

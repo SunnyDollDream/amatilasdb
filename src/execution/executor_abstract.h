@@ -45,8 +45,12 @@ class AbstractExecutor {
     virtual ColMeta get_col_offset(const TabCol &target) { return ColMeta();};
 
     std::vector<ColMeta>::const_iterator get_col(const std::vector<ColMeta> &rec_cols, const TabCol &target) {
+        std::cout << "DEBUG GET_COL: Searching for target tab_name='" << target.tab_name << "', col_name='" << target.col_name << "'" << std::endl;
         auto pos = std::find_if(rec_cols.begin(), rec_cols.end(), [&](const ColMeta &col) {
-            return col.tab_name == target.tab_name && col.name == target.col_name;
+            bool tab_match = (target.tab_name.empty() || col.tab_name == target.tab_name);
+            bool col_match = col.name == target.col_name;
+            std::cout << "DEBUG GET_COL: Comparing with col tab_name='" << col.tab_name << "', col_name='" << col.name << "' -> tab_match=" << tab_match << ", col_match=" << col_match << std::endl;
+            return tab_match && col_match;
         });
         if (pos == rec_cols.end()) {
             // 处理列不存在的情况

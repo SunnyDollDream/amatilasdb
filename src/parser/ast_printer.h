@@ -109,6 +109,12 @@ private:
             std::cout << "COL\n";
             print_val(x->tab_name, offset);
             print_val(x->col_name, offset);
+            if (!x->alias.empty()) {
+                print_val("ALIAS: " + x->alias, offset);
+            }
+            if (x->isAgg) {
+                print_val("AGG_TYPE: " + std::to_string(static_cast<int>(x->aggType)), offset);
+            }
         } else if (auto x = std::dynamic_pointer_cast<TypeLen>(node)) {
             std::cout << "TYPE_LEN\n";
             print_val(type2str(x->type), offset);
@@ -149,6 +155,14 @@ private:
             print_node_list(x->cols, offset);
             print_val_list(x->tabs, offset);
             print_node_list(x->conds, offset);
+            if (x->has_group_by && x->group_by_clause) {
+                std::cout << offset2string(offset) << "GROUP BY\n";
+                print_node_list(x->group_by_clause->group_by_cols, offset + 2);
+            }
+            if (x->has_having && x->having_clause) {
+                std::cout << offset2string(offset) << "HAVING\n";
+                print_node_list(x->having_clause->conds, offset + 2);
+            }
         } else if (auto x = std::dynamic_pointer_cast<TxnBegin>(node)) {
             std::cout << "BEGIN\n";
         } else if (auto x = std::dynamic_pointer_cast<TxnCommit>(node)) {

@@ -179,7 +179,8 @@ class Portal
         } else if(auto x = std::dynamic_pointer_cast<AggregatePlan>(plan)) {
             return std::make_unique<AggregateExecutor>(convert_plan_executor(x->prev_, context),
                                                       x->agg_exprs_, x->group_by_cols_,
-                                                      x->having_conds_, x->has_group_by_, x->has_having_);
+                                                      x->having_conds_, x->select_cols_,
+                                                      x->has_group_by_, x->has_having_);
         }
         return nullptr;
     }

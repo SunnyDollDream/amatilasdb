@@ -353,7 +353,7 @@ col:
     }
     |   agg_type '(' tbName '.' colName ')' AS colName
     {
-        $$ = std::make_shared<Col>("", $5, $1, $8);
+        $$ = std::make_shared<Col>($3, $5, $1, $8);
     }
     |   agg_type '(' '*' ')' AS colName
     {

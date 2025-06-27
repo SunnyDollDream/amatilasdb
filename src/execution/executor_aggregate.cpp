@@ -15,305 +15,275 @@ See the Mulan PSL v2 for more details. */
 #include <algorithm>
 #include <limits>
 
-void AggregateExecutor::computeAggregates() {
-    std::map<std::string, std::map<std::string, Value>> groups;
-    std::map<std::string, std::vector<Value>> group_agg_values;
-    std::map<std::string, std::vector<int>> group_counts;
-    
-    prev_->beginTuple();
-    
-    // Collect all records and group them
-    while (!prev_->is_end()) {
-        auto record = prev_->Next();
-        if (!record) break;
-        
-        std::string group_key;
-        if (has_group_by_) {
-            group_key = getGroupKey(*record);
+void AggregateExecutor::GetCol(AggColMeta &aCol,ColMeta &col) const {
+    // 设置列名 - 对于聚合列，使用聚合表达式名称或别名
+    if (!aCol.alias.empty()) {
+        col.name = aCol.alias;
+    } else {
+        // 构建聚合表达式名称
+        if (aCol.ag_type == ast::AggFuncType::COUNT_ALL) {
+            col.name = "COUNT(*)";
         } else {
-            group_key = "__all__"; // Single group for non-GROUP BY queries
-        }
-        
-        // Initialize group if not exists
-        if (groups.find(group_key) == groups.end()) {
-            groups[group_key] = std::map<std::string, Value>();
-            group_agg_values[group_key] = std::vector<Value>(agg_exprs_.size());
-            group_counts[group_key] = std::vector<int>(agg_exprs_.size(), 0);
-            
-            // Initialize aggregate values
-            for (size_t i = 0; i < agg_exprs_.size(); i++) {
-                auto& agg_expr = agg_exprs_[i];
-                switch (agg_expr->aggType) {
-                    case ast::AggFuncType::COUNT_ALL:
-                    case ast::AggFuncType::COUNT:
-                        group_agg_values[group_key][i].set_int(0);
-                        break;
-                    case ast::AggFuncType::SUM:
-                    case ast::AggFuncType::AVG:
-                        // 根据目标列的类型初始化
-                        if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
-                            TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
-                            ColMeta col_meta = prev_->get_col_offset(target_col);
-                            if (col_meta.type == TYPE_FLOAT) {
-                                group_agg_values[group_key][i].set_float(0.0f);
-                            } else {
-                                group_agg_values[group_key][i].set_int(0);
-                            }
-                        } else {
-                            group_agg_values[group_key][i].set_int(0);
-                        }
-                        break;
-                    case ast::AggFuncType::MAX:
-                        if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
-                            TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
-                            ColMeta col_meta = prev_->get_col_offset(target_col);
-                            if (col_meta.type == TYPE_FLOAT) {
-                                group_agg_values[group_key][i].set_float(-std::numeric_limits<float>::infinity());
-                            } else {
-                                group_agg_values[group_key][i].set_int(INT_MIN);
-                            }
-                        } else {
-                            group_agg_values[group_key][i].set_int(INT_MIN);
-                        }
-                        break;
-                    case ast::AggFuncType::MIN:
-                        if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
-                            TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
-                            ColMeta col_meta = prev_->get_col_offset(target_col);
-                            if (col_meta.type == TYPE_FLOAT) {
-                                group_agg_values[group_key][i].set_float(std::numeric_limits<float>::infinity());
-                            } else {
-                                group_agg_values[group_key][i].set_int(INT_MAX);
-                            }
-                        } else {
-                            group_agg_values[group_key][i].set_int(INT_MAX);
-                        }
-                        break;
-                }
+            std::string agg_name;
+            switch (aCol.ag_type) {
+                case ast::AggFuncType::COUNT: agg_name = "COUNT"; break;
+                case ast::AggFuncType::MAX: agg_name = "MAX"; break;
+                case ast::AggFuncType::MIN: agg_name = "MIN"; break;
+                case ast::AggFuncType::SUM: agg_name = "SUM"; break;
+                case ast::AggFuncType::AVG: agg_name = "AVG"; break;
+                default: agg_name = "UNKNOWN"; break;
             }
+            col.name = agg_name + "(" + aCol.col.name + ")";
         }
-        
-        // Process each aggregate expression
-        for (size_t i = 0; i < agg_exprs_.size(); i++) {
-            auto& agg_expr = agg_exprs_[i];
-            
-            if (agg_expr->aggType == ast::AggFuncType::COUNT || agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
-                if (agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
-                    // COUNT(*)
-                    int current_count = group_agg_values[group_key][i].int_val;
-                    group_agg_values[group_key][i].set_int(current_count + 1);
-                } else {
-                    // COUNT(column) - count non-null values
-                    // For simplicity, assume all values are non-null
-                    int current_count = group_agg_values[group_key][i].int_val;
-                    group_agg_values[group_key][i].set_int(current_count + 1);
-                }
-            } else {
-                // Get column value for other aggregates
-                if (agg_expr->col_name.empty() || agg_expr->col_name == "*") continue;
-                
-                // Find column in record and extract actual value
-                TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
-                ColMeta col_meta = prev_->get_col_offset(target_col);
-                Value col_value;
-                
-                // Extract value from record based on column type and offset
-                char* data_ptr = record->data + col_meta.offset;
-                switch (col_meta.type) {
-                    case TYPE_INT:
-                        col_value.set_int(*(int*)data_ptr);
-                        break;
-                    case TYPE_FLOAT:
-                        col_value.set_float(*(float*)data_ptr);
-                        break;
-                    case TYPE_STRING:
-                        col_value.set_str(std::string(data_ptr, col_meta.len));
-                        break;
-                    default:
-                        col_value.set_int(0);
-                        break;
-                }
-                
-                switch (agg_expr->aggType) {
-                    case ast::AggFuncType::SUM:
-                    case ast::AggFuncType::AVG: {
-                        if (col_meta.type == TYPE_FLOAT) {
-                            float current_sum = group_agg_values[group_key][i].float_val;
-                            group_agg_values[group_key][i].set_float(current_sum + col_value.float_val);
-                        } else {
-                            int current_sum = group_agg_values[group_key][i].int_val;
-                            group_agg_values[group_key][i].set_int(current_sum + col_value.int_val);
-                        }
-                        group_counts[group_key][i]++;
-                        break;
-                    }
-                    case ast::AggFuncType::MAX: {
-                        if (col_meta.type == TYPE_FLOAT) {
-                            float current_max = group_agg_values[group_key][i].float_val;
-                            if (col_value.float_val > current_max) {
-                                group_agg_values[group_key][i] = col_value;
-                            }
-                        } else {
-                            int current_max = group_agg_values[group_key][i].int_val;
-                            if (col_value.int_val > current_max) {
-                                group_agg_values[group_key][i] = col_value;
-                            }
-                        }
-                        break;
-                    }
-                    case ast::AggFuncType::MIN: {
-                        if (col_meta.type == TYPE_FLOAT) {
-                            float current_min = group_agg_values[group_key][i].float_val;
-                            if (col_value.float_val < current_min) {
-                                group_agg_values[group_key][i] = col_value;
-                            }
-                        } else {
-                            int current_min = group_agg_values[group_key][i].int_val;
-                            if (col_value.int_val < current_min) {
-                                group_agg_values[group_key][i] = col_value;
-                            }
-                        }
-                        break;
-                    }
-                    default:
-                        break;
-                }
-            }
-        }
-        
-        prev_->nextTuple();
     }
+    col.tab_name = ""; // 聚合列没有表名
     
-    // Convert aggregated results to records
-    for (auto& group_pair : groups) {
-        const std::string& group_key = group_pair.first;
-        
-        // Check HAVING condition if exists
-        if (has_having_ && !evaluateHaving(group_pair.second)) {
-            continue;
-        }
-        
-        // Create result record - 需要根据实际列类型计算大小
-        size_t record_size = 0;
-        if (has_group_by_) {
-            for (size_t i = 0; i < group_by_cols_.size(); i++) {
-                record_size += sizeof(int); // 简化处理，假设group by列都是int
-            }
-        }
-        for (size_t i = 0; i < agg_exprs_.size(); i++) {
-            auto& agg_expr = agg_exprs_[i];
-            if (agg_expr->aggType == ast::AggFuncType::COUNT || agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
-                record_size += sizeof(int);
-            } else if (!agg_expr->col_name.empty() && agg_expr->col_name != "*") {
-                TabCol target_col = {agg_expr->tab_name, agg_expr->col_name};
-                ColMeta col_meta = prev_->get_col_offset(target_col);
-                if (col_meta.type == TYPE_FLOAT) {
-                    record_size += sizeof(float);
-                } else {
-                    record_size += sizeof(int);
-                }
-            } else {
-                record_size += sizeof(int);
-            }
-        }
-        
-        RmRecord result_record(record_size);
-        char* data = result_record.data;
-        size_t offset = 0;
-        
-        // Add group by columns first
-        if (has_group_by_) {
-            for (size_t i = 0; i < group_by_cols_.size(); i++) {
-                // Simplified - write integer value
-                int value = 1; // Placeholder
-                memcpy(data + offset, &value, sizeof(int));
-                offset += sizeof(int);
-            }
-        }
-        
-        // Add aggregate results
-        for (size_t i = 0; i < agg_exprs_.size(); i++) {
-            auto& agg_expr = agg_exprs_[i];
-            
-            if (agg_expr->aggType == ast::AggFuncType::AVG) {
-                // Calculate average
-                int count = group_counts[group_key][i];
-                if (count > 0) {
-                    if (group_agg_values[group_key][i].type == TYPE_FLOAT) {
-                        float sum = group_agg_values[group_key][i].float_val;
-                        float avg = sum / count;
-                        memcpy(data + offset, &avg, sizeof(float));
-                        offset += sizeof(float);
-                    } else {
-                        int sum = group_agg_values[group_key][i].int_val;
-                        int avg = sum / count;
-                        memcpy(data + offset, &avg, sizeof(int));
-                        offset += sizeof(int);
-                    }
-                } else {
-                    if (group_agg_values[group_key][i].type == TYPE_FLOAT) {
-                        float zero = 0.0f;
-                        memcpy(data + offset, &zero, sizeof(float));
-                        offset += sizeof(float);
-                    } else {
-                        int zero = 0;
-                        memcpy(data + offset, &zero, sizeof(int));
-                        offset += sizeof(int);
-                    }
-                }
-            } else {
-                // 其他聚合函数直接写入结果
-                if (group_agg_values[group_key][i].type == TYPE_FLOAT) {
-                    float result_value = group_agg_values[group_key][i].float_val;
-                    memcpy(data + offset, &result_value, sizeof(float));
-                    offset += sizeof(float);
-                } else {
-                    int result_value = group_agg_values[group_key][i].int_val;
-                    memcpy(data + offset, &result_value, sizeof(int));
-                    offset += sizeof(int);
-                }
-            }
-        }
-        
-        result_records_.push_back(result_record);
+    switch(aCol.ag_type){
+        case ast::AggFuncType::SUM:
+            col.type = aCol.col.type;
+            col.len = aCol.col.len;
+            break;
+        case ast::AggFuncType::COUNT:
+            col.type = TYPE_INT;
+            col.len = sizeof(int);
+            break;
+        case ast::AggFuncType::COUNT_ALL:
+            col.type = TYPE_INT;
+            col.len = sizeof(int);
+            break;
+        case ast::AggFuncType::AVG:
+            col.type = TYPE_FLOAT;
+            col.len = sizeof(float);
+            break;
+        case ast::AggFuncType::MIN:
+            col.type = aCol.col.type;
+            col.len = aCol.col.len;
+            break;
+        case ast::AggFuncType::MAX:
+            col.type = aCol.col.type;
+            col.len = aCol.col.len;
+            break;
     }
 }
 
-std::string AggregateExecutor::getGroupKey(const RmRecord& record) {
-    if (!has_group_by_) {
-        return "__all__";
+size_t AggregateExecutor::GetTupleLen(std::vector<AggColMeta> &aggMetas, std::vector<AggColMeta> &groupByCols) {
+    size_t len = 0;
+    for (auto &col : groupByCols) {
+        len += col.col.len;
     }
-    
-    std::stringstream ss;
-    for (size_t i = 0; i < group_by_cols_.size(); i++) {
-        if (i > 0) ss << "|";
-        
-        // Extract actual column value for grouping
-        auto& group_col = group_by_cols_[i];
-        TabCol target_col = {group_col->tab_name, group_col->col_name};
-        ColMeta col_meta = prev_->get_col_offset(target_col);
-        
-        char* data_ptr = record.data + col_meta.offset;
-        switch (col_meta.type) {
-            case TYPE_INT:
-                ss << *(int*)data_ptr;
+    for (auto &aCol : aggMetas) {
+        switch (aCol.ag_type) {
+            case ast::AggFuncType::SUM:
+                len += aCol.col.len;
                 break;
-            case TYPE_FLOAT:
-                ss << *(float*)data_ptr;
+            case ast::AggFuncType::COUNT:
+                len += sizeof(int);
                 break;
-            case TYPE_STRING:
-                ss << std::string(data_ptr, col_meta.len);
+            case ast::AggFuncType::COUNT_ALL:
+                len += sizeof(int);
                 break;
-            default:
-                ss << "0";
+            case ast::AggFuncType::AVG:
+                len += sizeof(float);
+                break;
+            case ast::AggFuncType::MIN:
+                len += aCol.col.len;
+                break;
+            case ast::AggFuncType::MAX:
+                len += aCol.col.len;
                 break;
         }
     }
-    return ss.str();
+    return len;
 }
 
-bool AggregateExecutor::evaluateHaving(const std::map<std::string, Value>& group_values) {
-    // Simplified HAVING evaluation
-    // Should evaluate having_conds_ against group_values
+void AggregateExecutor::ProcessTuple(std::unique_ptr<RmRecord> &tuple) {
+    //读取record数据到map
+    //组装group by的key
+    std::vector<Value> key;
+    //获取数据
+    for(auto gCol : groupByCols){
+        dataMap[gCol.col.name] = tuple->data + gCol.col.offset;
+        //将一个tuple里的每条记录的每个字段数据取出来依次装到key里面
+        //tuple的偏移量要重新拿，不是gCol的偏移量
+        key.emplace_back(gCol.col.type,tuple->data + gCol.col.offset,gCol.col.len);
+    }
+    for(auto aCol : aggMetas){
+        dataMap[aCol.col.name] = tuple->data + aCol.col.offset;
+    }
+    for(auto & havingCond : havingConds) {
+        dataMap[havingCond.agg_col.col.name] = tuple->data + havingCond.agg_col.col.offset;
+    }
+    if (groupByResults.find(key) == groupByResults.end()) {//没找到聚合组
+        groupByResults[key] = std::vector<AggValue>(aggMetas.size());
+        resultKeys.push_back(key);
+    }
+    //初始化having
+    if(!havingConds.empty()) {
+        if(havingRes.find(key) == havingRes.end()) {
+            havingRes[key] = std::vector<AggValue>(havingConds.size());
+        }
+    }
+
+    std::vector<AggValue>& aggResult = groupByResults[key];
+    // 对于每一个 aggMetas，计算其值，并将其添加到 aggResult 中
+    for (size_t i = 0 ;i<aggMetas.size();i++) {
+        // 计算 aggMeta 的值
+        CalculateAggValue(aggMetas[i],aggResult[i]);
+    }
+    //对于having里的每一个聚集函数计算其值
+    std::vector<AggValue>& havingResult = havingRes[key];
+    for(size_t i=0;i<havingConds.size();i++) {
+        auto &cond = havingConds[i];
+        CalculateAggValue(cond.agg_col,havingResult[i]);
+    }
+}
+
+void AggregateExecutor::CalculateAggValue(const AggColMeta &aggMeta,AggValue& res) {
+    // 从 dataMap 中取出数据
+    char *data = dataMap[aggMeta.col.name];
+    // 计算 aggMeta 的值
+    if (aggMeta.ag_type == ast::AggFuncType::COUNT || aggMeta.ag_type == ast::AggFuncType::COUNT_ALL) {
+        res.type = TYPE_INT;
+        //题目要求空字符串也计数，count *和count(字段) 应该没有区别
+        res.int_val++;
+    } else if (aggMeta.ag_type == ast::AggFuncType::SUM) {
+        if (aggMeta.col.type == TYPE_INT) {
+            res.type = TYPE_INT;
+            res.int_val += *(int *)data;
+        } else if (aggMeta.col.type == TYPE_FLOAT) {
+            res.type = TYPE_FLOAT;
+            res.float_val += *(float *)data;
+        }
+    }else if(aggMeta.ag_type == ast::AggFuncType::MAX){
+        if(aggMeta.col.type == TYPE_INT){
+            if(!res.maxFlag){
+                res.int_val = *(int *)data;
+                res.maxFlag = true;
+            }
+            res.type = TYPE_INT;
+            res.int_val = std::max(res.int_val,*(int *)data);
+        }else if(aggMeta.col.type == TYPE_FLOAT){
+            if(!res.maxFlag){
+                res.float_val = *(float *)data;
+                res.maxFlag = true;
+            }
+            res.type = TYPE_FLOAT;
+            res.float_val = std::max(res.float_val,*(float *)data);
+        }else if (aggMeta.col.type == TYPE_STRING) {
+            if(!res.maxFlag) {
+                res.str_val = std::string(data,aggMeta.col.len);
+                res.maxFlag = true;
+            }
+            res.type = TYPE_STRING;
+            res.str_val = std::max(res.str_val,std::string(data,aggMeta.col.len));
+        }
+    }else if(aggMeta.ag_type == ast::AggFuncType::MIN){
+        if(aggMeta.col.type == TYPE_INT){
+            if(!res.minFlag){
+                res.int_val = *(int *)data;
+                res.minFlag = true;
+            }
+            res.type = TYPE_INT;
+            res.int_val = std::min(res.int_val,*(int *)data);
+        }else if(aggMeta.col.type == TYPE_FLOAT){
+            if(!res.minFlag){
+                res.float_val = *(float *)data;
+                res.minFlag = true;
+            }
+            res.type = TYPE_FLOAT;
+            res.float_val = std::min(res.float_val,*(float *)data);
+        }else if(aggMeta.col.type == TYPE_STRING) {
+            if(!res.minFlag) {
+                res.str_val = std::string(data,aggMeta.col.len);
+                res.minFlag = true;
+            }
+            res.type = TYPE_STRING;
+            res.str_val = std::min(res.str_val,std::string(data,aggMeta.col.len));
+        }
+    }else{
+        throw std::runtime_error("Unknown AggFuncType");
+    }
+}
+
+void AggregateExecutor::MergeKeyAndResult(std::vector<Value> &key, std::vector<AggValue> &result, std::unique_ptr<RmRecord> &res) {
+    size_t offset = 0;
+    for (auto &val : key) {
+        size_t len = val.get_len();
+        if (val.type == TYPE_INT) {
+            memcpy(res->data + offset, &val.int_val, len);
+        } else if (val.type == TYPE_FLOAT) {
+            memcpy(res->data + offset, &val.float_val, len);
+        } else if (val.type == TYPE_STRING) {
+            memcpy(res->data + offset, val.str_val.c_str(), len);
+        }
+        offset += len;
+    }
+    for (auto &val : result) {
+        size_t len = val.get_len();
+        if (val.type == TYPE_INT) {
+            memcpy(res->data + offset, &val.int_val, len);
+        } else if (val.type == TYPE_FLOAT) {
+            memcpy(res->data + offset, &val.float_val, len);
+        } else if (val.type == TYPE_STRING) {
+            memcpy(res->data + offset, val.str_val.c_str(), len);
+        }
+        offset += len;
+    }
+}
+
+bool AggregateExecutor::Check_Having_Conditions(const std::vector<Value>& key) {
+    //对每个cond验证
+    for(int i=0;i<havingConds.size();i++) {
+        auto hRes = havingRes[key];
+        //hres里有值，cond里有条件，直接验证，只考虑右边为常量
+        ColType left_t = hRes[i].type;
+        char *left = hRes[i].get_data();
+        ColType right_t = havingConds[i].rhs_val.type;
+        char *right;
+        if (havingConds[i].rhs_val.type == TYPE_INT) {
+            right = (char*)&havingConds[i].rhs_val.int_val;
+        } else if (havingConds[i].rhs_val.type == TYPE_FLOAT) {
+            right = (char*)&havingConds[i].rhs_val.float_val;
+        } else {
+            right = (char*)havingConds[i].rhs_val.str_val.c_str();
+        }
+        
+        int cmp = 0;
+        if(left_t == TYPE_INT && right_t == TYPE_FLOAT) {
+            char* left_float = new char[4];
+            *(float*)left_float = *(int*)left;
+            cmp = memcmp(left_float, right, sizeof(float));
+            delete[] left_float;
+        }else if(left_t == TYPE_FLOAT && right_t == TYPE_INT) {
+            char* right_float = new char[4];
+            *(float*)right_float = *(int*)right;
+            cmp = memcmp(left, right_float, sizeof(float));
+            delete[] right_float;
+        }else {
+            if (left_t == TYPE_INT) {
+                cmp = memcmp(left, right, sizeof(int));
+            } else if (left_t == TYPE_FLOAT) {
+                cmp = memcmp(left, right, sizeof(float));
+            } else {
+                cmp = strcmp((char*)left, (char*)right);
+            }
+        }
+        
+        if (havingConds[i].op == OP_EQ) {
+            if(cmp != 0) return false;
+        } else if (havingConds[i].op == OP_NE) {
+            if(cmp == 0) return false;
+        } else if (havingConds[i].op == OP_LT) {
+            if(cmp >= 0) return false;
+        } else if (havingConds[i].op == OP_GT) {
+            if(cmp <= 0) return false;
+        } else if (havingConds[i].op == OP_LE) {
+            if(cmp > 0) return false;
+        } else if (havingConds[i].op == OP_GE) {
+            if(cmp < 0) return false;
+        } else {
+            throw std::runtime_error("Unexpected op type");
+        }
+    }
     return true;
 }

@@ -38,6 +38,24 @@ struct Value {
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 
+    // 默认构造函数
+    Value() : type(TYPE_INT), int_val(0) {}
+
+    // 带参数的构造函数
+    Value(ColType t, char* data, size_t len) : type(t) {
+        switch (t) {
+            case TYPE_INT:
+                int_val = *(int*)data;
+                break;
+            case TYPE_FLOAT:
+                float_val = *(float*)data;
+                break;
+            case TYPE_STRING:
+                str_val = std::string(data, len);
+                break;
+        }
+    }
+
     //2t 拿到的是一个Value对象，调用此函数获取float部分
     float get_float() const {
         if (type != TYPE_FLOAT) {
@@ -68,6 +86,19 @@ struct Value {
         str_val = std::move(str_val_);
     }
 
+    size_t get_len() const {
+        switch (type) {
+            case TYPE_INT:
+                return sizeof(int);
+            case TYPE_FLOAT:
+                return sizeof(float);
+            case TYPE_STRING:
+                return str_val.length();
+            default:
+                return 0;
+        }
+    }
+
     void init_raw(int len) {
         assert(raw == nullptr);
         raw = std::make_shared<RmRecord>(len);
@@ -83,6 +114,38 @@ struct Value {
             }
             memset(raw->data, 0, len);
             memcpy(raw->data, str_val.c_str(), str_val.size());
+        }
+    }
+
+    bool operator==(const Value& other) const {
+        if (type != other.type) {
+            return false;
+        }
+        switch (type) {
+            case TYPE_INT:
+                return int_val == other.int_val;
+            case TYPE_FLOAT:
+                return float_val == other.float_val;
+            case TYPE_STRING:
+                return str_val == other.str_val;
+            default:
+                return false;
+        }
+    }
+
+    bool operator<(const Value& other) const {
+        if (type != other.type) {
+            return type < other.type;
+        }
+        switch (type) {
+            case TYPE_INT:
+                return int_val < other.int_val;
+            case TYPE_FLOAT:
+                return float_val < other.float_val;
+            case TYPE_STRING:
+                return str_val < other.str_val;
+            default:
+                return false;
         }
     }
 };
