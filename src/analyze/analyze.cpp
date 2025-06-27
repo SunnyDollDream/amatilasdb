@@ -41,8 +41,13 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
             }
         } else {
             // infer table name from column name
-            for (auto &sel_col: query->cols) {
-                sel_col = check_column(all_cols, sel_col); // 列元数据校验
+            for (size_t i = 0; i < query->cols.size(); ++i) {
+                auto &sel_col = query->cols[i];
+                auto &ast_col = x->cols[i];
+                // 跳过COUNT(*)的列检查
+                if (!(ast_col->isAgg && ast_col->aggType == ast::AggFuncType::COUNT_ALL)) {
+                    sel_col = check_column(all_cols, sel_col); // 列元数据校验
+                }
             }
         }
         // 处理where条件
@@ -150,6 +155,11 @@ void Analyze::check_table_exist(const std::vector<std::string> tabs) {
 }
 
 TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target) {
+    // 跳过COUNT(*)的列检查
+    if (target.col_name == "*") {
+        return target;
+    }
+    
     if (target.tab_name.empty()) {
         // Table name not specified, infer table name from column name
         std::string tab_name;
