@@ -24,7 +24,11 @@ See the Mulan PSL v2 for more details. */
 #include "common/exception.h"
 
 /* 系统采用的并发控制算法，当前题目中要求两阶段封锁并发控制算法 */
-enum class ConcurrencyMode { TWO_PHASE_LOCKING = 0, BASIC_TO, MVCC };
+enum class ConcurrencyMode {
+     TWO_PHASE_LOCKING = 0,
+     BASIC_TO,
+     MVCC
+    };
 
 /// 版本链中的第一个撤销链接，将表堆元组链接到撤销日志。
 struct VersionUndoLink {
@@ -89,6 +93,8 @@ public:
 
     static std::unordered_map<txn_id_t, Transaction *> txn_map;     // 全局事务表，存放事务ID与事务对象的映射关系
     std::shared_mutex txn_map_mutex_;
+
+    
     /** ------------------------以下函数仅可能在MVCC当中使用------------------------------------------*/
 
     /**

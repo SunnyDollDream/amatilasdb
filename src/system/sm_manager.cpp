@@ -288,3 +288,7 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
  */
 void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMeta> &cols, Context *context) {
 }
+
+
+
+
