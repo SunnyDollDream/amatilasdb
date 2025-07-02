@@ -207,6 +207,11 @@ void Analyze::get_all_cols(const std::vector<std::string> &tab_names, std::vecto
 void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds) {
     conds.clear();
     for (auto &expr: sv_conds) {
+        // 检查WHERE子句中是否使用了聚合函数
+        if (expr->lhs->isAgg) {
+            throw RMDBError("Aggregate functions are not allowed in WHERE clause");
+        }
+        
         Condition cond;
         cond.lhs_col = {.tab_name = expr->lhs->tab_name, .col_name = expr->lhs->col_name};
         cond.op = convert_sv_comp_op(expr->op);
@@ -214,6 +219,10 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
             cond.is_rhs_val = true;
             cond.rhs_val = convert_sv_value(rhs_val);
         } else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
+            // 检查右侧是否也是聚合函数
+            if (rhs_col->isAgg) {
+                throw RMDBError("Aggregate functions are not allowed in WHERE clause");
+            }
             cond.is_rhs_val = false;
             cond.rhs_col = {.tab_name = rhs_col->tab_name, .col_name = rhs_col->col_name};
         }
