@@ -38,19 +38,28 @@ struct Value {
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 
-    //2t 拿到的是一个Value对象，调用此函数获取float部分
-    float get_float() const {
-        if (type != TYPE_FLOAT) {
-            throw InternalError("Value type is not FLOAT");
-        }
-        return float_val;
+    Value() {
+        type = TYPE_INT;
+        int_val = 0;
     }
-    //2t 拿到的是一个Value对象，调用此函数获取float部分
-    float get_int() const {
-        if (type != TYPE_INT) {
-            throw InternalError("Value type is not INT");
+
+    Value(ColType type_, char *val, int len) {
+        type = type_;
+        switch (type) {
+            case TYPE_INT:
+                assert(len == sizeof(int));
+                int_val = *(int *) (val);
+                break;
+            case TYPE_FLOAT:
+                assert(len == sizeof(float));
+                float_val = *(float *) (val);
+                break;
+            case TYPE_STRING:
+                str_val = std::string(val, len);
+                break;
+            default:
+                break;
         }
-        return int_val;
     }
 
     void set_int(int int_val_) {
@@ -68,6 +77,60 @@ struct Value {
         str_val = std::move(str_val_);
     }
 
+    float get_float() {
+        if (type == TYPE_INT) {
+            return (float) int_val;
+        }
+        return float_val;
+    }
+
+    int get_int() {
+        if (type == TYPE_FLOAT) {
+            return (int) float_val;
+        }
+        return int_val;
+    }
+
+    size_t get_len() {
+        if (type == TYPE_INT) {
+            return sizeof(int);
+        } else if (type == TYPE_FLOAT) {
+            return sizeof(float);
+        } else if (type == TYPE_STRING) {
+            return str_val.size();
+        }
+        return 0;
+    }
+
+    char* get_data() {
+        if (type == TYPE_INT) {
+            return (char*)&int_val;
+        } else if (type == TYPE_FLOAT) {
+            return (char*)&float_val;
+        } else if (type == TYPE_STRING) {
+            return (char*)str_val.c_str();
+        }
+        return nullptr;
+    }
+
+    std::size_t hash() const {
+        std::size_t seed = 0;
+        switch (type) {
+            case TYPE_INT:
+                seed ^= std::hash<int>{}(int_val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+                break;
+            case TYPE_FLOAT:
+                seed ^= std::hash<float>{}(float_val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+                break;
+            case TYPE_STRING:
+                seed ^= std::hash<std::string>{}(str_val) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+                break;
+            default:
+                break;
+        }
+        return seed;
+    }
+
     void init_raw(int len) {
         assert(raw == nullptr);
         raw = std::make_shared<RmRecord>(len);
@@ -83,6 +146,38 @@ struct Value {
             }
             memset(raw->data, 0, len);
             memcpy(raw->data, str_val.c_str(), str_val.size());
+        }
+    }
+
+    bool operator==(const Value& other) const {
+        if (type != other.type) {
+            return false;
+        }
+        switch (type) {
+            case TYPE_INT:
+                return int_val == other.int_val;
+            case TYPE_FLOAT:
+                return float_val == other.float_val;
+            case TYPE_STRING:
+                return str_val == other.str_val;
+            default:
+                return false;
+        }
+    }
+
+    bool operator<(const Value& other) const {
+        if (type != other.type) {
+            return type < other.type;
+        }
+        switch (type) {
+            case TYPE_INT:
+                return int_val < other.int_val;
+            case TYPE_FLOAT:
+                return float_val < other.float_val;
+            case TYPE_STRING:
+                return str_val < other.str_val;
+            default:
+                return false;
         }
     }
 };

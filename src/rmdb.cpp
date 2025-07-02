@@ -183,6 +183,20 @@ void *client_handler(void *sock_fd)
                 }
             }
         }
+        else
+        {
+            // 解析失败，输出failure到output.txt文件中
+            std::string error_msg = "Parser Error";
+            memcpy(data_send, error_msg.c_str(), error_msg.length());
+            data_send[error_msg.length()] = '\n';
+            data_send[error_msg.length() + 1] = '\0';
+            offset = error_msg.length() + 1;
+
+            std::fstream outfile;
+            outfile.open("output.txt", std::ios::out | std::ios::app);
+            outfile << "failure\n";
+            outfile.close();
+        }
         if (finish_analyze == false)
         {
             yy_delete_buffer(buf);

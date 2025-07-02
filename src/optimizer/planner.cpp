@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #include "planner.h"
 
 #include <memory>
+#include <iostream>
 
 #include "execution/executor_delete.h"
 #include "execution/executor_index_scan.h"
@@ -170,7 +171,7 @@ std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> quer
     // 3. 排序优化
     // 如果ORDER BY的列上有索引，可以利用索引避免排序
     // 如果连接操作已经产生了有序结果，可以避免重复排序
-    plan = generate_sort_plan(query, std::move(plan));
+    // 排序处理已移至generate_select_plan函数中
 
     // 4. 并行化考虑
     // TODO: 在未来版本中可以考虑并行执行计划
@@ -306,27 +307,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
 }
 
 
-std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, std::shared_ptr<Plan> plan)
-{
-    auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
-    if(!x->has_sort) {
-        return plan;
-    }
-    std::vector<std::string> tables = query->tables;
-    std::vector<ColMeta> all_cols;
-    for (auto &sel_tab_name : tables) {
-        // 这里db_不能写成get_db(), 注意要传指针
-        const auto &sel_tab_cols = sm_manager_->db_.get_table(sel_tab_name).cols;
-        all_cols.insert(all_cols.end(), sel_tab_cols.begin(), sel_tab_cols.end());
-    }
-    TabCol sel_col;
-    for (auto &col : all_cols) {
-        if(col.name.compare(x->order->cols->col_name) == 0 )
-        sel_col = {.tab_name = col.tab_name, .col_name = col.name};
-    }
-    return std::make_shared<SortPlan>(T_Sort, std::move(plan), sel_col,
-                                    x->order->orderby_dir == ast::OrderBy_DESC);
-}
+
 
 // 逻辑优化函数实现
 
@@ -482,30 +463,28 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     // 检查SELECT列表中的聚合表达式
     for (const auto& expr : select_stmt->cols) {
         if (auto col_expr = std::dynamic_pointer_cast<ast::Col>(expr)) {
+
+            
             if (col_expr->isAgg) {
                 has_aggregation = true;
                 
-                // 对聚合表达式中的列进行表名推断
-                if (col_expr->tab_name.empty() && col_expr->col_name != "*") {
+                // 对聚合表达式中的列进行表名推断（跳过COUNT(*)）
+                if (col_expr->aggType != ast::AggFuncType::COUNT_ALL && 
+                    col_expr->tab_name.empty() && col_expr->col_name != "*" && !col_expr->col_name.empty()) {
                     std::string inferred_tab_name;
                     for (const auto& table_name : query->tables) {
                         auto table_cols = sm_manager_->db_.get_table(table_name).cols;
-                        if(!table_cols.empty() && col_expr->col_name.empty()){
-                            inferred_tab_name = table_cols.front().tab_name;
-                            col_expr->col_name = table_cols.front().name;
-                        } else{
-                            for (const auto& col_meta : table_cols) {
-                                if (col_meta.name == col_expr->col_name) {
-                                    if (!inferred_tab_name.empty()) {
-                                        throw RMDBError("Ambiguous column name: " + col_expr->col_name);
-                                    }
-                                    inferred_tab_name = col_meta.tab_name;
+                        for (const auto& col_meta : table_cols) {
+                            if (col_meta.name == col_expr->col_name) {
+                                if (!inferred_tab_name.empty()) {
+                                    throw RMDBError("Ambiguous column name: " + col_expr->col_name);
                                 }
+                                inferred_tab_name = col_meta.tab_name;
                             }
                         }
                     }
                     if (inferred_tab_name.empty()) {
-                        throw RMDBError("Column not found: " + col_expr->col_name);
+                        throw RMDBError("[AGG] Column not found: " + col_expr->tab_name + "." + col_expr->col_name);
                     }
                     col_expr->tab_name = inferred_tab_name;
                 }
@@ -562,7 +541,7 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
                         }
                     }
                     if (inferred_tab_name.empty()) {
-                        throw RMDBError("Column not found: " + group_col->col_name);
+                        throw RMDBError("[GROUP] Column not found: " + group_col->col_name);
                     }
                     group_col->tab_name = inferred_tab_name;
                 }
@@ -571,6 +550,84 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         
         if (select_stmt->has_having && select_stmt->having_clause) {
             having_conds = select_stmt->having_clause->conds;
+            
+            // 处理HAVING条件中的别名解析
+            for (size_t i = 0; i < having_conds.size(); i++) {
+                auto& having_cond = having_conds[i];
+                auto& lhs_col = having_cond->lhs;
+                
+                // 如果已经是聚合函数，跳过处理
+                if (lhs_col->isAgg) {
+                    continue;
+                }
+                
+                // 特殊处理COUNT(*)的情况：col_name为空但应该是聚合函数
+                if (lhs_col->col_name.empty() && lhs_col->tab_name.empty()) {
+                    // 这可能是COUNT(*)，检查是否在聚合表达式中
+                    bool found_count_all = false;
+                    for (const auto& agg_expr : agg_exprs) {
+                        if (agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
+                            lhs_col->isAgg = true;
+                            lhs_col->aggType = ast::AggFuncType::COUNT_ALL;
+                            lhs_col->col_name = "*";
+                            found_count_all = true;
+                            break;
+                        }
+                    }
+                    if (found_count_all) {
+                        continue;
+                    }
+                }
+                
+                // 检查左侧列是否是别名
+                if (lhs_col->tab_name.empty()) {
+                    // 首先检查是否是聚合函数的别名
+                    bool found_alias = false;
+                    for (const auto& agg_expr : agg_exprs) {
+                        if (!agg_expr->alias.empty() && agg_expr->alias == lhs_col->col_name) {
+                            // 找到对应的聚合表达式，替换为聚合表达式的信息
+                            lhs_col->tab_name = agg_expr->tab_name;
+                            lhs_col->col_name = agg_expr->col_name;
+                            lhs_col->isAgg = true;
+                            lhs_col->aggType = agg_expr->aggType;
+                            found_alias = true;
+                            break;
+                        }
+                    }
+                    
+                    // 如果不是聚合函数别名，检查是否是普通列的别名
+                    if (!found_alias) {
+                        for (const auto& sel_col : select_stmt->cols) {
+                            if (!sel_col->alias.empty() && sel_col->alias == lhs_col->col_name) {
+                                lhs_col->tab_name = sel_col->tab_name;
+                                lhs_col->col_name = sel_col->col_name;
+                                found_alias = true;
+                                break;
+                            }
+                        }
+                    }
+                    
+                    // 如果仍然没有找到，进行表名推断
+                    if (!found_alias) {
+                        std::string inferred_tab_name;
+                        for (const auto& table_name : query->tables) {
+                            auto table_cols = sm_manager_->db_.get_table(table_name).cols;
+                            for (const auto& col_meta : table_cols) {
+                                if (col_meta.name == lhs_col->col_name) {
+                                    if (!inferred_tab_name.empty()) {
+                                        throw RMDBError("Ambiguous column name: " + lhs_col->col_name);
+                                    }
+                                    inferred_tab_name = col_meta.tab_name;
+                                }
+                            }
+                        }
+                        if (inferred_tab_name.empty()) {
+                            throw RMDBError("[HAVING] Column not found: " + lhs_col->col_name);
+                        }
+                        lhs_col->tab_name = inferred_tab_name;
+                    }
+                }
+            }
         }
 
         plannerRoot = std::make_shared<AggregatePlan>(
@@ -578,6 +635,7 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
             agg_exprs,
             group_cols,
             having_conds,
+            select_stmt->cols,
             select_stmt->has_group_by,
             !having_conds.empty()
         );
@@ -586,37 +644,39 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     // 投影阶段 - 选择需要的列
     std::vector<TabCol> projection_cols;
     if (has_aggregation || select_stmt->has_group_by) {
-        // 对于聚合查询，构建与AggregateExecutor输出匹配的投影列
-        if (select_stmt->has_group_by && select_stmt->group_by_clause) {
-            // 添加GROUP BY列
-            for (const auto& group_col : select_stmt->group_by_clause->group_by_cols) {
-                projection_cols.push_back({group_col->tab_name, group_col->col_name});
-            }
-        }
-        // 添加聚合列
-        for (const auto& agg_expr : agg_exprs) {
-            std::string agg_col_name;
-            
-            // 如果有别名，使用别名作为列名
-            if (!agg_expr->alias.empty()) {
-                agg_col_name = agg_expr->alias;
-            } else {
-                // 否则使用聚合表达式作为列名
-                if (agg_expr->aggType == ast::AggFuncType::COUNT_ALL) {
-                    agg_col_name = "COUNT(*)";
-                } else {
-                    std::string agg_name;
-                    switch (agg_expr->aggType) {
-                        case ast::AggFuncType::COUNT: agg_name = "COUNT"; break;
-                        case ast::AggFuncType::MAX: agg_name = "MAX"; break;
-                        case ast::AggFuncType::MIN: agg_name = "MIN"; break;
-                        case ast::AggFuncType::SUM: agg_name = "SUM"; break;
-                        case ast::AggFuncType::AVG: agg_name = "AVG"; break;
+        // 对于聚合查询，按照SELECT语句中的原始顺序构建投影列
+        for (const auto& expr : select_stmt->cols) {
+            if (auto col_expr = std::dynamic_pointer_cast<ast::Col>(expr)) {
+                if (col_expr->isAgg) {
+                    // 聚合列
+                    std::string agg_col_name;
+                    
+                    // 如果有别名，使用别名作为列名
+                    if (!col_expr->alias.empty()) {
+                        agg_col_name = col_expr->alias;
+                    } else {
+                        // 否则使用聚合表达式作为列名
+                        if (col_expr->aggType == ast::AggFuncType::COUNT_ALL) {
+                            agg_col_name = "COUNT(*)";
+                        } else {
+                            std::string agg_name;
+                            switch (col_expr->aggType) {
+                                case ast::AggFuncType::COUNT: agg_name = "COUNT"; break;
+                                case ast::AggFuncType::COUNT_ALL: agg_name = "COUNT"; break;
+                                case ast::AggFuncType::MAX: agg_name = "MAX"; break;
+                                case ast::AggFuncType::MIN: agg_name = "MIN"; break;
+                                case ast::AggFuncType::SUM: agg_name = "SUM"; break;
+                                case ast::AggFuncType::AVG: agg_name = "AVG"; break;
+                            }
+                            agg_col_name = agg_name + "(" + col_expr->col_name + ")";
+                        }
                     }
-                    agg_col_name = agg_name + "(" + agg_expr->col_name + ")";
+                    projection_cols.push_back({"", agg_col_name});
+                } else {
+                    // 非聚合列（GROUP BY列）
+                    projection_cols.push_back({col_expr->tab_name, col_expr->col_name});
                 }
             }
-            projection_cols.push_back({"", agg_col_name});
         }
     } else {
         projection_cols = std::move(sel_cols);
@@ -627,6 +687,46 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         std::move(plannerRoot),
         std::move(projection_cols)
     );
+
+    // 处理ORDER BY
+    if (select_stmt->has_sort && select_stmt->order) {
+        std::vector<TabCol> order_cols;
+        std::vector<bool> is_desc_list;
+        
+        for (const auto& order_item : select_stmt->order->order_items) {
+            auto col = order_item->col;
+            
+            // 表名推断
+            if (col->tab_name.empty()) {
+                std::string inferred_tab_name;
+                for (const auto& table_name : query->tables) {
+                    auto table_cols = sm_manager_->db_.get_table(table_name).cols;
+                    for (const auto& col_meta : table_cols) {
+                        if (col_meta.name == col->col_name) {
+                            if (!inferred_tab_name.empty()) {
+                                throw RMDBError("Ambiguous column name: " + col->col_name);
+                            }
+                            inferred_tab_name = col_meta.tab_name;
+                        }
+                    }
+                }
+                if (inferred_tab_name.empty()) {
+                    throw RMDBError("[ORDER BY] Column not found: " + col->col_name);
+                }
+                col->tab_name = inferred_tab_name;
+            }
+            
+            order_cols.push_back({col->tab_name, col->col_name});
+            is_desc_list.push_back(order_item->orderby_dir == ast::OrderBy_DESC);
+        }
+        
+        plannerRoot = std::make_shared<SortPlan>(std::move(plannerRoot), order_cols, is_desc_list);
+    }
+
+    // 处理LIMIT
+    if (select_stmt->has_limit && select_stmt->limit_count > 0) {
+        plannerRoot = std::make_shared<LimitPlan>(std::move(plannerRoot), select_stmt->limit_count);
+    }
 
     return plannerRoot;
 }

@@ -41,8 +41,13 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
             }
         } else {
             // infer table name from column name
-            for (auto &sel_col: query->cols) {
-                sel_col = check_column(all_cols, sel_col); // 列元数据校验
+            for (size_t i = 0; i < query->cols.size(); ++i) {
+                auto &sel_col = query->cols[i];
+                auto &ast_col = x->cols[i];
+                // 跳过COUNT(*)的列检查
+                if (!(ast_col->isAgg && ast_col->aggType == ast::AggFuncType::COUNT_ALL)) {
+                    sel_col = check_column(all_cols, sel_col); // 列元数据校验
+                }
             }
         }
         // 处理where条件
@@ -150,6 +155,11 @@ void Analyze::check_table_exist(const std::vector<std::string> tabs) {
 }
 
 TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target) {
+    // 跳过COUNT(*)的列检查
+    if (target.col_name == "*") {
+        return target;
+    }
+    
     if (target.tab_name.empty()) {
         // Table name not specified, infer table name from column name
         std::string tab_name;
@@ -197,6 +207,11 @@ void Analyze::get_all_cols(const std::vector<std::string> &tab_names, std::vecto
 void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds) {
     conds.clear();
     for (auto &expr: sv_conds) {
+        // 检查WHERE子句中是否使用了聚合函数
+        if (expr->lhs->isAgg) {
+            throw RMDBError("Aggregate functions are not allowed in WHERE clause");
+        }
+        
         Condition cond;
         cond.lhs_col = {.tab_name = expr->lhs->tab_name, .col_name = expr->lhs->col_name};
         cond.op = convert_sv_comp_op(expr->op);
@@ -204,6 +219,10 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
             cond.is_rhs_val = true;
             cond.rhs_val = convert_sv_value(rhs_val);
         } else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
+            // 检查右侧是否也是聚合函数
+            if (rhs_col->isAgg) {
+                throw RMDBError("Aggregate functions are not allowed in WHERE clause");
+            }
             cond.is_rhs_val = false;
             cond.rhs_col = {.tab_name = rhs_col->tab_name, .col_name = rhs_col->col_name};
         }

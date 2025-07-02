@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include <cerrno>
 #include <cstring>
 #include <string>
+#include <iostream>
 #include "optimizer/plan.h"
 #include "execution/executor_abstract.h"
 #include "execution/executor_nestedloop_join.h"
@@ -23,6 +24,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_insert.h"
 #include "execution/executor_delete.h"
 #include "execution/execution_sort.h"
+#include "execution/execution_limit.h"
 #include "execution/executor_aggregate.h"
 #include "common/common.h"
 
@@ -70,8 +72,35 @@ class Portal
             switch(x->tag) {
                 case T_select:
                 {
-                    std::shared_ptr<ProjectionPlan> p = std::dynamic_pointer_cast<ProjectionPlan>(x->subplan_);
-                    std::unique_ptr<AbstractExecutor> root= convert_plan_executor(p, context);
+                    auto root = convert_plan_executor(x->subplan_, context);
+                    
+                    // 尝试将 subplan_ 转换为 ProjectionPlan
+                    auto p = std::dynamic_pointer_cast<ProjectionPlan>(x->subplan_);
+                    
+                    if (!p) {
+                        // 如果不是 ProjectionPlan，可能是 LimitPlan，尝试获取其子计划
+                        auto limit_plan = std::dynamic_pointer_cast<LimitPlan>(x->subplan_);
+                        if (limit_plan) {
+                            // 可能是 LimitPlan->SortPlan->ProjectionPlan
+                            auto sort_plan = std::dynamic_pointer_cast<SortPlan>(limit_plan->subplan_);
+                            if (sort_plan) {
+                                p = std::dynamic_pointer_cast<ProjectionPlan>(sort_plan->subplan_);
+                            } else {
+                                // 可能是 LimitPlan->ProjectionPlan
+                                p = std::dynamic_pointer_cast<ProjectionPlan>(limit_plan->subplan_);
+                            }
+                        } else {
+                            // 如果不是 LimitPlan，可能是 SortPlan，尝试获取其子计划
+                            auto sort_plan = std::dynamic_pointer_cast<SortPlan>(x->subplan_);
+                            if (sort_plan) {
+                                p = std::dynamic_pointer_cast<ProjectionPlan>(sort_plan->subplan_);
+                            }
+                        }
+                    }
+                    
+                    if (!p) {
+                        return nullptr;
+                    }
                     return std::make_shared<PortalStmt>(PORTAL_ONE_SELECT, std::move(p->sel_cols_), std::move(root), plan);
                 }
                     
@@ -127,7 +156,6 @@ class Portal
                 ql->select_from(std::move(portal->root), std::move(portal->sel_cols), context);
                 break;
             }
-
             case PORTAL_DML_WITHOUT_SELECT:
             {
                 ql->run_dml(std::move(portal->root));
@@ -174,12 +202,17 @@ class Portal
                                 std::move(right), std::move(x->conds_));
             return join;
         } else if(auto x = std::dynamic_pointer_cast<SortPlan>(plan)) {
-            return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context), 
-                                            x->sel_col_, x->is_desc_);
+            auto subplan_executor = convert_plan_executor(x->subplan_, context);
+            return std::make_unique<SortExecutor>(std::move(subplan_executor), 
+                                            x->sel_cols_, x->is_desc_list_);
+        } else if(auto x = std::dynamic_pointer_cast<LimitPlan>(plan)) {
+            return std::make_unique<LimitExecutor>(convert_plan_executor(x->subplan_, context), 
+                                            x->limit_count_);
         } else if(auto x = std::dynamic_pointer_cast<AggregatePlan>(plan)) {
             return std::make_unique<AggregateExecutor>(convert_plan_executor(x->prev_, context),
                                                       x->agg_exprs_, x->group_by_cols_,
-                                                      x->having_conds_, x->has_group_by_, x->has_having_);
+                                                      x->having_conds_, x->select_cols_,
+                                                      x->has_group_by_, x->has_having_);
         }
         return nullptr;
     }
