@@ -1,7 +1,7 @@
 # ide
 .idea/
 .vscode/
-
+.trae
 # macos
 .DS_Store
 
