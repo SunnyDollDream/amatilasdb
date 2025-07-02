@@ -21,7 +21,7 @@ using namespace ast;
 %define parse.error verbose
 
 // keywords
-%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY IN
+%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT
 //AGG OPS
 %token AVG SUM COUNT MAX MIN
@@ -57,7 +57,10 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <sv_cond> condition
 %type <sv_conds> whereClause optWhereClause havingClause
 %type <sv_orderby>  order_clause opt_order_clause
+%type <sv_orderby_item> order_item
+%type <sv_orderby_items> order_list
 %type <sv_orderby_dir> opt_asc_desc
+%type <sv_int> opt_limit_clause
 %type <sv_setKnobType> set_knob_type
 
 //AGG
@@ -144,7 +147,7 @@ ddl:
     {
         $$ = std::make_shared<DropTable>($3);
     }
-    |   DESC tbName
+    |   DESC_ORDER tbName
     {
         $$ = std::make_shared<DescTable>($2);
     }
@@ -171,9 +174,9 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause
+    |   SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause opt_limit_clause
     {
-        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7, $8);
+        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7, $8, $9);
     }
     ;
 
@@ -480,24 +483,43 @@ tableList:
     ;
 
 opt_order_clause:
-    ORDER BY order_clause      
+    ORDER BY order_list      
     { 
-        $$ = $3; 
+        $$ = std::make_shared<OrderBy>($3); 
     }
-    |   /* epsilon */ { /* ignore*/ }
+    |   /* epsilon */ { $$ = nullptr; }
     ;
 
-order_clause:
-      col  opt_asc_desc 
+order_list:
+    order_item
+    {
+        $$ = std::vector<std::shared_ptr<OrderByItem>>{$1};
+    }
+    | order_list ',' order_item
+    {
+        $$.push_back($3);
+    }
+    ;
+
+order_item:
+    col opt_asc_desc 
     { 
-        $$ = std::make_shared<OrderBy>($1, $2);
+        $$ = std::make_shared<OrderByItem>($1, $2);
     }
     ;   
 
 opt_asc_desc:
     ASC          { $$ = OrderBy_ASC;     }
-    |  DESC      { $$ = OrderBy_DESC;    }
+    |  DESC_ORDER { $$ = OrderBy_DESC;    }
     |       { $$ = OrderBy_DEFAULT; }
+    ;
+
+opt_limit_clause:
+    LIMIT VALUE_INT
+    {
+        $$ = $2;
+    }
+    | /* epsilon */ { $$ = -1; }
     ;    
 
 set_knob_type:

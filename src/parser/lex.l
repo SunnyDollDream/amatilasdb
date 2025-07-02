@@ -64,7 +64,6 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "CREATE" { return CREATE; }
 "TABLE" { return TABLE; }
 "DROP" { return DROP; }
-"DESC" { return DESC; }
 "INSERT" { return INSERT; }
 "INTO" { return INTO; }
 "VALUES" { return VALUES; }
@@ -85,6 +84,8 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "ORDER" { return ORDER; }
 "BY" {  return BY;  }
 "ASC" { return ASC; }
+"DESC" { return DESC_ORDER; }
+"LIMIT" { return LIMIT; }
 "AS" {return AS;}
 "AVG" { return AVG; }
 "MAX" { return MAX; }

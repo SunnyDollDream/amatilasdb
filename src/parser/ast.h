@@ -272,12 +272,19 @@ namespace ast {
         HavingClause(std::vector<std::shared_ptr<BinaryExpr>> conds_) : conds(std::move(conds_)) {}
     };
 
-    struct OrderBy : public TreeNode {
-        std::shared_ptr<Col> cols;
+    struct OrderByItem : public TreeNode {
+        std::shared_ptr<Col> col;
         OrderByDir orderby_dir;
 
-        OrderBy(std::shared_ptr<Col> cols_, OrderByDir orderby_dir_) :
-                cols(std::move(cols_)), orderby_dir(std::move(orderby_dir_)) {}
+        OrderByItem(std::shared_ptr<Col> col_, OrderByDir orderby_dir_) :
+                col(std::move(col_)), orderby_dir(orderby_dir_) {}
+    };
+
+    struct OrderBy : public TreeNode {
+        std::vector<std::shared_ptr<OrderByItem>> order_items;
+
+        OrderBy(std::vector<std::shared_ptr<OrderByItem>> order_items_) :
+                order_items(std::move(order_items_)) {}
     };
 
     struct SelectStmt : public TreeNode {
@@ -288,11 +295,13 @@ namespace ast {
         std::shared_ptr<GroupByClause> group_by_clause;
         std::shared_ptr<HavingClause> having_clause;
         std::shared_ptr<OrderBy> order;
+        int limit_count;
 
         bool has_sort{false};
         bool has_group_by{false};
         bool has_having{false};
         bool has_subquery{false};
+        bool has_limit{false};
 
 
         SelectStmt(
@@ -301,17 +310,20 @@ namespace ast {
                 std::vector<std::shared_ptr<BinaryExpr>> conds_,
                 std::shared_ptr<GroupByClause> group_by_Clause_,
                 std::shared_ptr<HavingClause> having_clause_,
-                std::shared_ptr<OrderBy> order_
+                std::shared_ptr<OrderBy> order_,
+                int limit_count_ = -1
         )
                 : cols(std::move(cols_)),
                   tabs(std::move(tabs_)),
                   conds(std::move(conds_)),
                   group_by_clause(std::move(group_by_Clause_)),
                   having_clause(std::move(having_clause_)),
-                  order(std::move(order_)) {
+                  order(std::move(order_)),
+                  limit_count(limit_count_) {
             has_sort = (bool) order;
             has_group_by = (bool) group_by_clause;
             has_having = (bool) having_clause;
+            has_limit = (limit_count > 0);
         }
     };
 
@@ -357,6 +369,8 @@ namespace ast {
         std::vector<std::shared_ptr<BinaryExpr>>         sv_conds;
 
         std::shared_ptr<OrderBy> sv_orderby;
+        std::shared_ptr<OrderByItem> sv_orderby_item;
+        std::vector<std::shared_ptr<OrderByItem>> sv_orderby_items;
 
         SetKnobType sv_setKnobType;
 

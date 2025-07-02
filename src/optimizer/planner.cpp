@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #include "planner.h"
 
 #include <memory>
+#include <iostream>
 
 #include "execution/executor_delete.h"
 #include "execution/executor_index_scan.h"
@@ -170,7 +171,7 @@ std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> quer
     // 3. 排序优化
     // 如果ORDER BY的列上有索引，可以利用索引避免排序
     // 如果连接操作已经产生了有序结果，可以避免重复排序
-    plan = generate_sort_plan(query, std::move(plan));
+    // 排序处理已移至generate_select_plan函数中
 
     // 4. 并行化考虑
     // TODO: 在未来版本中可以考虑并行执行计划
@@ -306,27 +307,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
 }
 
 
-std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, std::shared_ptr<Plan> plan)
-{
-    auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
-    if(!x->has_sort) {
-        return plan;
-    }
-    std::vector<std::string> tables = query->tables;
-    std::vector<ColMeta> all_cols;
-    for (auto &sel_tab_name : tables) {
-        // 这里db_不能写成get_db(), 注意要传指针
-        const auto &sel_tab_cols = sm_manager_->db_.get_table(sel_tab_name).cols;
-        all_cols.insert(all_cols.end(), sel_tab_cols.begin(), sel_tab_cols.end());
-    }
-    TabCol sel_col;
-    for (auto &col : all_cols) {
-        if(col.name.compare(x->order->cols->col_name) == 0 )
-        sel_col = {.tab_name = col.tab_name, .col_name = col.name};
-    }
-    return std::make_shared<SortPlan>(T_Sort, std::move(plan), sel_col,
-                                    x->order->orderby_dir == ast::OrderBy_DESC);
-}
+
 
 // 逻辑优化函数实现
 
@@ -706,6 +687,46 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         std::move(plannerRoot),
         std::move(projection_cols)
     );
+
+    // 处理ORDER BY
+    if (select_stmt->has_sort && select_stmt->order) {
+        std::vector<TabCol> order_cols;
+        std::vector<bool> is_desc_list;
+        
+        for (const auto& order_item : select_stmt->order->order_items) {
+            auto col = order_item->col;
+            
+            // 表名推断
+            if (col->tab_name.empty()) {
+                std::string inferred_tab_name;
+                for (const auto& table_name : query->tables) {
+                    auto table_cols = sm_manager_->db_.get_table(table_name).cols;
+                    for (const auto& col_meta : table_cols) {
+                        if (col_meta.name == col->col_name) {
+                            if (!inferred_tab_name.empty()) {
+                                throw RMDBError("Ambiguous column name: " + col->col_name);
+                            }
+                            inferred_tab_name = col_meta.tab_name;
+                        }
+                    }
+                }
+                if (inferred_tab_name.empty()) {
+                    throw RMDBError("[ORDER BY] Column not found: " + col->col_name);
+                }
+                col->tab_name = inferred_tab_name;
+            }
+            
+            order_cols.push_back({col->tab_name, col->col_name});
+            is_desc_list.push_back(order_item->orderby_dir == ast::OrderBy_DESC);
+        }
+        
+        plannerRoot = std::make_shared<SortPlan>(std::move(plannerRoot), order_cols, is_desc_list);
+    }
+
+    // 处理LIMIT
+    if (select_stmt->has_limit && select_stmt->limit_count > 0) {
+        plannerRoot = std::make_shared<LimitPlan>(std::move(plannerRoot), select_stmt->limit_count);
+    }
 
     return plannerRoot;
 }
