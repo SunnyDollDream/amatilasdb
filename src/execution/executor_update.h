@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "recovery/log_manager.h"
 
 class UpdateExecutor : public AbstractExecutor {
 private:
@@ -61,12 +62,6 @@ public:
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
             
-            // 如果有事务，将原始记录保存到write_set中
-            if (context_->txn_ != nullptr) {
-                WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
-                context_->txn_->append_write_record(write_record);
-            }
-            
             auto rec = fh_->get_record(rid, context_);
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {
@@ -85,6 +80,20 @@ public:
                 }
             }
 
+            // 如果有事务，将原始记录保存到write_set中并记录日志
+            if (context_->txn_ != nullptr) {
+                WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
+                context_->txn_->append_write_record(write_record);
+                
+                // 记录UPDATE日志
+                if (context_->log_mgr_ != nullptr) {
+                    RmRecord new_record(rec->size, rec->data);
+                    UpdateLogRecord update_log(context_->txn_->get_transaction_id(), *original_rec, new_record, rid, tab_name_, context_->txn_->get_prev_lsn());
+                    lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
+                    context_->txn_->set_prev_lsn(lsn);
+                }
+            }
+            
             // 更新记录（仅保留基础数据写入）
             fh_->update_record(rid, rec->data, context_);
         }

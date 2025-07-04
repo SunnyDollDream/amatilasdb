@@ -5,13 +5,13 @@ v2. You may obtain a copy of Mulan PSL v2 at:
         http://license.coscl.org.cn/MulanPSL2
 THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
 EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
-MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "transaction_manager.h"
-#include <iostream>
 #include "record/rm_file_handle.h"
 #include "system/sm_manager.h"
+#include "recovery/log_manager.h"
 
 std::unordered_map<txn_id_t, Transaction *> TransactionManager::txn_map = {};
 
@@ -76,6 +76,13 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
+
+    // 记录COMMIT日志
+    if (log_manager != nullptr) {
+        CommitLogRecord commit_log(txn->get_transaction_id(), txn->get_prev_lsn());
+        lsn_t lsn = log_manager->add_log_to_buffer(&commit_log);
+        txn->set_prev_lsn(lsn);
+    }
 
     // 1 MVCC: 设置提交时间戳
     txn->set_commit_ts(next_timestamp_);

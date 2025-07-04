@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #pragma once
 
 #include <map>
+#include <set>
 #include <unordered_map>
 #include "log_manager.h"
 #include "storage/disk_manager.h"
@@ -25,18 +26,36 @@ public:
 
 class RecoveryManager {
 public:
-    RecoveryManager(DiskManager* disk_manager, BufferPoolManager* buffer_pool_manager, SmManager* sm_manager) {
+    RecoveryManager(DiskManager* disk_manager, BufferPoolManager* buffer_pool_manager, SmManager* sm_manager, LogManager* log_manager) {
         disk_manager_ = disk_manager;
         buffer_pool_manager_ = buffer_pool_manager;
         sm_manager_ = sm_manager;
+        log_manager_ = log_manager;
     }
 
     void analyze();
     void redo();
     void undo();
+    void recover();
+    
+private:
+    // Redo operations
+    void redo_insert(InsertLogRecord* log_record);
+    void redo_delete(DeleteLogRecord* log_record);
+    void redo_update(UpdateLogRecord* log_record);
+    
+    // Undo operations
+    void undo_insert(InsertLogRecord* log_record);
+    void undo_delete(DeleteLogRecord* log_record);
+    void undo_update(UpdateLogRecord* log_record);
+    
 private:
     LogBuffer buffer_;                                              // 读入日志
     DiskManager* disk_manager_;                                     // 用来读写文件
     BufferPoolManager* buffer_pool_manager_;                        // 对页面进行读写
     SmManager* sm_manager_;                                         // 访问数据库元数据
+    LogManager* log_manager_;                                       // 日志管理器
+    
+    std::unordered_map<txn_id_t, lsn_t> lsn_mapping_;             // 事务ID到最后LSN的映射
+    std::set<txn_id_t> active_txn_;                                // 活跃事务集合
 };

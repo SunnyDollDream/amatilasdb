@@ -14,6 +14,8 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "recovery/log_manager.h"
+#include <iostream>
 
 class InsertExecutor : public AbstractExecutor {
    private:
@@ -61,6 +63,19 @@ class InsertExecutor : public AbstractExecutor {
         if (context_->txn_ != nullptr) {
             auto write_record = new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_);
             context_->txn_->append_write_record(write_record);
+            
+            // 记录INSERT日志
+            if (context_->log_mgr_ != nullptr) {
+                std::cout << "[DEBUG] Creating INSERT log for table: " << tab_name_ << std::endl;
+                RmRecord log_record(rec.size, rec.data);
+                std::cout << "[DEBUG] Created RmRecord for log, size: " << rec.size << std::endl;
+                InsertLogRecord insert_log(context_->txn_->get_transaction_id(), log_record, rid_, tab_name_);
+                std::cout << "[DEBUG] Created InsertLogRecord" << std::endl;
+                lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&insert_log);
+                std::cout << "[DEBUG] Added log to buffer, LSN: " << lsn << std::endl;
+                context_->txn_->set_prev_lsn(lsn);
+                std::cout << "[DEBUG] Set prev_lsn for transaction" << std::endl;
+            }
         }
         
         // Insert into index
@@ -69,9 +84,9 @@ class InsertExecutor : public AbstractExecutor {
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
             char* key = new char[index.col_tot_len];
             int offset = 0;
-            for(size_t i = 0; i < index.col_num; ++i) {
-                memcpy(key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
-                offset += index.cols[i].len;
+            for(size_t j = 0; j < index.col_num; ++j) {
+                memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
+                offset += index.cols[j].len;
             }
             ih->insert_entry(key, rid_, context_->txn_);
         }

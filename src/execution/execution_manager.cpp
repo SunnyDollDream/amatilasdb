@@ -19,6 +19,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_update.h"
 #include "index/ix.h"
 #include "record_printer.h"
+#include "recovery/log_manager.h"
 
 const char *help_info = "Supported SQL syntax:\n"
                    "  command ;\n"
@@ -102,6 +103,13 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
                 // 清空write_set，开始新的事务
                 context->txn_->get_write_set()->clear();
                 context->txn_->get_lock_set()->clear();
+                
+                // 记录BEGIN日志
+                if (context->log_mgr_ != nullptr) {
+                    BeginLogRecord begin_log(context->txn_->get_transaction_id());
+                    lsn_t lsn = context->log_mgr_->add_log_to_buffer(&begin_log);
+                    context->txn_->set_prev_lsn(lsn);
+                }
                 break;
             }  
             case T_Transaction_commit:
@@ -121,7 +129,13 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
                 txn_mgr_->abort(context->txn_, context->log_mgr_);
                 break;
-            }     
+            }
+            case T_CreateCheckpoint:
+            {
+                // 创建检查点
+                context->log_mgr_->create_checkpoint();
+                break;
+            }
             default:
                 throw InternalError("Unexpected field type");
                 break;                        
