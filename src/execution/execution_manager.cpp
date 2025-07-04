@@ -99,6 +99,9 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             {
                 // 显示开启一个事务
                 context->txn_->set_txn_mode(true);
+                // 清空write_set，开始新的事务
+                context->txn_->get_write_set()->clear();
+                context->txn_->get_lock_set()->clear();
                 break;
             }  
             case T_Transaction_commit:

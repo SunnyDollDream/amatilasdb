@@ -58,6 +58,15 @@ public:
         }
 
         for (auto &rid: rids_) {
+            // 先获取原始记录用于事务回滚
+            auto original_rec = fh_->get_record(rid, context_);
+            
+            // 如果有事务，将原始记录保存到write_set中
+            if (context_->txn_ != nullptr) {
+                WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
+                context_->txn_->append_write_record(write_record);
+            }
+            
             auto rec = fh_->get_record(rid, context_);
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {

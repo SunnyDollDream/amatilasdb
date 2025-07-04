@@ -9,6 +9,7 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "transaction_manager.h"
+#include <iostream>
 #include "record/rm_file_handle.h"
 #include "system/sm_manager.h"
 
@@ -36,6 +37,10 @@ Transaction *TransactionManager::begin(Transaction *txn,
         // 2
         txn = new Transaction(next_txn_id_);
         next_txn_id_++;
+    } else {
+        // 如果重用现有事务，需要清空write_set
+        txn->get_write_set()->clear();
+        txn->get_lock_set()->clear();
     }
     // 3
     // 设置事务状态为DEFAULT
@@ -125,12 +130,17 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
     // 1 回滚写操作
 
     auto write_set = txn->get_write_set();
+    std::cout << "[DEBUG] Transaction " << txn->get_transaction_id() << " abort: write_set size = " << write_set->size() << std::endl;
+    
     // 逆序回滚写操作
     for (auto i = write_set->rbegin(); i != write_set->rend(); i++) {
         WriteRecord *write_record = *i;
         auto &tab_name = write_record->GetTableName();
         auto &rid = write_record->GetRid();
         auto type = write_record->GetWriteType();
+        
+        std::cout << "[DEBUG] Rolling back operation: type=" << static_cast<int>(type) 
+                  << ", table=" << tab_name << ", rid=(" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
 
         // 获取表的文件句柄
         auto &fh = sm_manager_->fhs_[tab_name];
@@ -141,8 +151,13 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
         auto &tab_meta = sm_manager_->db_.get_table(tab_name);
         
         switch (type) {
-            case WType::INSERT_TUPLE:
+            case WType::INSERT_TUPLE: {
                 // 回滚插入：先删除索引项，再删除记录
+                std::cout << "[DEBUG] INSERT_TUPLE rollback: deleting record at (" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
+                // 首先获取当前记录用于删除索引项
+                auto insert_record = fh->get_record(rid, nullptr);
+                std::cout << "[DEBUG] Got record for index deletion" << std::endl;
+                
                 // 删除索引项
                 for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
                     auto& index = tab_meta.indexes[idx];
@@ -150,7 +165,7 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                     char* key = new char[index.col_tot_len];
                     int offset = 0;
                     for(int j = 0; j < index.col_num; ++j) {
-                        memcpy(key + offset, write_record->GetRecord().data + index.cols[j].offset, index.cols[j].len);
+                        memcpy(key + offset, insert_record->data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
                     index_handle->delete_entry(key, txn);
@@ -158,10 +173,14 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 }
                 // 删除记录
                 fh->delete_record(rid, nullptr);
+                std::cout << "[DEBUG] INSERT_TUPLE rollback completed" << std::endl;
                 break;
-            case WType::DELETE_TUPLE:
+            }
+            case WType::DELETE_TUPLE: {
                 // 回滚删除：重新插入删除的记录和对应的索引项
+                std::cout << "[DEBUG] DELETE_TUPLE rollback: reinserting record at (" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
                 fh->insert_record(rid, write_record->GetRecord().data);
+                std::cout << "[DEBUG] Record reinserted" << std::endl;
                 // 重新插入索引项
                 for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
                     auto& index = tab_meta.indexes[idx];
@@ -175,39 +194,46 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                     index_handle->insert_entry(key, rid, txn);
                     delete[] key;
                 }
+                std::cout << "[DEBUG] DELETE_TUPLE rollback completed" << std::endl;
                 break;
-            case WType::UPDATE_TUPLE:
+            }
+            case WType::UPDATE_TUPLE: {
                 // 回滚更新：恢复原来的记录
-                // 首先需要获取当前记录用于删除索引
-                auto current_record = fh->get_record(rid, nullptr);
-                // 更新索引：删除旧索引项，插入新索引项
+                std::cout << "[DEBUG] UPDATE_TUPLE rollback: restoring record at (" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
+                // 首先获取当前记录用于删除索引
+                auto update_current_record = fh->get_record(rid, nullptr);
+                
+                // 更新索引：删除当前记录的索引项，插入原始记录的索引项
                 for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
                     auto& index = tab_meta.indexes[idx];
                     auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
                     
                     // 删除当前记录的索引项
-                    char* old_key = new char[index.col_tot_len];
+                    char* current_key = new char[index.col_tot_len];
                     int offset = 0;
                     for(int j = 0; j < index.col_num; ++j) {
-                        memcpy(old_key + offset, current_record->data + index.cols[j].offset, index.cols[j].len);
+                        memcpy(current_key + offset, update_current_record->data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
-                    index_handle->delete_entry(old_key, txn);
-                    delete[] old_key;
+                    index_handle->delete_entry(current_key, txn);
+                    delete[] current_key;
                     
-                    // 插入恢复后记录的索引项
-                    char* new_key = new char[index.col_tot_len];
+                    // 插入原始记录的索引项
+                    char* original_key = new char[index.col_tot_len];
                     offset = 0;
                     for(int j = 0; j < index.col_num; ++j) {
-                        memcpy(new_key + offset, write_record->GetRecord().data + index.cols[j].offset, index.cols[j].len);
+                        memcpy(original_key + offset, write_record->GetRecord().data + index.cols[j].offset, index.cols[j].len);
                         offset += index.cols[j].len;
                     }
-                    index_handle->insert_entry(new_key, rid, txn);
-                    delete[] new_key;
+                    index_handle->insert_entry(original_key, rid, txn);
+                    delete[] original_key;
                 }
-                // 更新记录
+                
+                // 恢复记录到原始状态
                 fh->update_record(rid, write_record->GetRecord().data, nullptr);
+                std::cout << "[DEBUG] UPDATE_TUPLE rollback completed" << std::endl;
                 break;
+            }
         }
     }
 

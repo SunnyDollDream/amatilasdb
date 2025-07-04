@@ -44,6 +44,13 @@ public:
     {
         for (auto &rid : rids_)
         {
+            // 在删除之前获取原始记录以支持回滚
+            if (context_->txn_ != nullptr) {
+                auto original_record = fh_->get_record(rid, context_);
+                auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);
+                context_->txn_->append_write_record(write_record);
+            }
+            
             // 删除表中记录
             fh_->delete_record(rid, context_);
         }
