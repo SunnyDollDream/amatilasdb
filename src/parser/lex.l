@@ -1,4 +1,4 @@
-    /* keywords are case insensitive */
+/* keywords are case insensitive */
 %option caseless
     /* we don't need yywrap() function */
 %option noyywrap
@@ -64,7 +64,6 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "CREATE" { return CREATE; }
 "TABLE" { return TABLE; }
 "DROP" { return DROP; }
-"DESC" { return DESC; }
 "INSERT" { return INSERT; }
 "INTO" { return INTO; }
 "VALUES" { return VALUES; }
@@ -85,8 +84,19 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "ORDER" { return ORDER; }
 "BY" {  return BY;  }
 "ASC" { return ASC; }
+"DESC" { return DESC_ORDER; }
+"LIMIT" { return LIMIT; }
+"AS" {return AS;}
+"AVG" { return AVG; }
+"MAX" { return MAX; }
+"MIN" { return MIN; }
+"SUM" { return SUM; }
+"COUNT" { return COUNT; }
+"GROUP" { return GROUP; }
+"HAVING" { return HAVING; }
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
+"STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
 "TRUE" { 
     yylval->sv_bool = true;
     return VALUE_BOOL; 

@@ -44,6 +44,13 @@ public:
     {
         for (auto &rid : rids_)
         {
+            // 在删除之前获取原始记录以支持回滚
+            if (context_->txn_ != nullptr) {
+                auto original_record = fh_->get_record(rid, context_);
+                auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);
+                context_->txn_->append_write_record(write_record);
+            }
+
             //删除对应索引
             for (auto index : tab_.indexes){
                 auto ix_handler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();

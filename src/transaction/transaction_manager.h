@@ -12,9 +12,11 @@ See the Mulan PSL v2 for more details. */
 
 #include <atomic>
 #include <unordered_map>
+#include <unordered_set>
 #include <optional>
 #include <functional>
 #include <shared_mutex>
+#include <utility>
 
 #include "transaction.h"
 #include "watermark.h"
@@ -23,8 +25,25 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm_manager.h"
 #include "common/exception.h"
 
+// 为std::pair<std::string, Rid>定义哈希函数
+namespace std {
+    template<>
+    struct hash<std::pair<std::string, Rid>> {
+        std::size_t operator()(const std::pair<std::string, Rid>& p) const {
+            auto h1 = std::hash<std::string>{}(p.first);
+            auto h2 = std::hash<int>{}(p.second.page_no);
+            auto h3 = std::hash<int>{}(p.second.slot_no);
+            return h1 ^ (h2 << 1) ^ (h3 << 2);
+        }
+    };
+}
+
 /* 系统采用的并发控制算法，当前题目中要求两阶段封锁并发控制算法 */
-enum class ConcurrencyMode { TWO_PHASE_LOCKING = 0, BASIC_TO, MVCC };
+enum class ConcurrencyMode {
+     TWO_PHASE_LOCKING = 0,
+     BASIC_TO,
+     MVCC
+    };
 
 /// 版本链中的第一个撤销链接，将表堆元组链接到撤销日志。
 struct VersionUndoLink {
@@ -89,27 +108,27 @@ public:
 
     static std::unordered_map<txn_id_t, Transaction *> txn_map;     // 全局事务表，存放事务ID与事务对象的映射关系
     std::shared_mutex txn_map_mutex_;
+
+    
     /** ------------------------以下函数仅可能在MVCC当中使用------------------------------------------*/
 
     /**
     * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来。
     * 在更新之前，将调用 `check` 函数以确保有效性。
     */
-    bool UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_link,
-                        std::function<bool(std::optional<UndoLink>)> &&check = nullptr);
+    void UpdateUndoLink(Rid rid, std::optional<UndoLink> undo_link, const std::string& table_name);
 
     /**
      * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来。
      * 在更新之前，将调用 `check` 函数以确保有效性。
      */
-    bool UpdateVersionLink(Rid rid, std::optional<VersionUndoLink> prev_version,
-                           std::function<bool(std::optional<VersionUndoLink>)> &&check = nullptr);
+    void UpdateVersionLink(Rid rid, std::optional<VersionUndoLink> version_link, const std::string& table_name);
 
     /** @brief 获取表堆元组的第一个撤销日志。 */
-    std::optional<UndoLink> GetUndoLink(Rid rid);
+    std::optional<UndoLink> GetUndoLink(Rid rid, const std::string& table_name);
 
     /** @brief 获取表堆元组的第一个撤销日志。*/
-    std::optional<VersionUndoLink> GetVersionLink(Rid rid);
+    std::optional<VersionUndoLink> GetVersionLink(Rid rid, const std::string& table_name);
 
     /** @brief 访问事务撤销日志缓冲区并获取撤销日志。如果事务不存在，返回 nullopt。
      * 如果索引超出范围仍然会抛出异常。 */
@@ -126,17 +145,14 @@ public:
     void GarbageCollection();
 
     struct PageVersionInfo {
-        std::shared_mutex mutex_;
-        /** 存储所有槽的先前版本信息。注意：不要使用 `[x]` 来访问它，因为
-         * 即使不存在也会创建新元素。请使用 `find` 来代替。
-         */
-        std::unordered_map<slot_offset_t, VersionUndoLink> prev_version_;
+        std::optional<UndoLink> undo_link_;
+        std::optional<VersionUndoLink> version_link_;
     };
 
     /** 保护版本信息 */
-    std::shared_mutex version_info_mutex_;
-    /** 存储表堆中每个元组的先前版本。 */
-    std::unordered_map<page_id_t, std::shared_ptr<PageVersionInfo>> version_info_;
+    std::shared_mutex page_version_info_mutex_;
+    /** 存储表堆中每个元组的先前版本。键为(table_name, Rid) */
+    std::unordered_map<std::pair<std::string, Rid>, PageVersionInfo> page_version_info_;
 
 
 private:
@@ -148,5 +164,6 @@ private:
     LockManager *lock_manager_;
 
     std::atomic<timestamp_t> last_commit_ts_{0};    // 最后提交的时间戳,仅用于MVCC
-    Watermark running_txns_{0};             // 存储所有正在运行事务的读取时间戳，以便于垃圾回收，仅用于MVCC
+    Watermark watermark_{0};                // 水印管理器，用于MVCC垃圾回收
+    std::unordered_set<txn_id_t> running_txns_;     // 存储所有正在运行的事务ID，仅用于MVCC
 };
