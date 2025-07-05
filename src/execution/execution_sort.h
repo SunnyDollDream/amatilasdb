@@ -14,36 +14,52 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include <iostream>
 
 class SortExecutor : public AbstractExecutor {
    private:
     std::unique_ptr<AbstractExecutor> prev_;
-    ColMeta cols_;                              // 框架中只支持一个键排序，需要自行修改数据结构支持多个键排序
+    std::vector<ColMeta> cols_;                 // 支持多个键排序
+    std::vector<bool> is_desc_;                 // 每列的排序方向
     size_t tuple_num;
-    bool is_desc_;
     std::vector<size_t> used_tuple;
+    std::vector<std::unique_ptr<RmRecord>> tuples_;
+    size_t position;
     std::unique_ptr<RmRecord> current_tuple;
 
    public:
-    SortExecutor(std::unique_ptr<AbstractExecutor> prev, TabCol sel_cols, bool is_desc) {
-        prev_ = std::move(prev);
-        cols_ = prev_->get_col_offset(sel_cols);
-        is_desc_ = is_desc;
-        tuple_num = 0;
+    SortExecutor(std::unique_ptr<AbstractExecutor> prev, std::vector<TabCol> sel_cols, std::vector<bool> is_desc_list) 
+        : prev_(std::move(prev)), is_desc_(is_desc_list), tuple_num(0), position(0) {
+        
+
+        for (size_t i = 0; i < sel_cols.size(); ++i) {
+            ColMeta col_meta = prev_->get_col_offset(sel_cols[i]);
+            cols_.push_back(col_meta);
+        }
+        
+
         used_tuple.clear();
+        tuples_.clear();
     }
 
-    void beginTuple() override { 
-        
-    }
-
-    void nextTuple() override {
-        
-    }
-
-    std::unique_ptr<RmRecord> Next() override {
-        return nullptr;
-    }
-
+    void beginTuple() override;
+    void nextTuple() override;
+    std::unique_ptr<RmRecord> Next() override;
+    bool is_end() const override;
     Rid &rid() override { return _abstract_rid; }
+    
+    const std::vector<ColMeta> &cols() const override {
+        return prev_->cols();
+    }
+    
+    size_t tupleLen() const override {
+        return prev_->tupleLen();
+    }
+    
+    ColMeta get_col_offset(const TabCol &target) override {
+        return prev_->get_col_offset(target);
+    }
+
+private:
+    bool compare_tuples(const std::unique_ptr<RmRecord>& a, const std::unique_ptr<RmRecord>& b);
 };

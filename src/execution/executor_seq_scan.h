@@ -166,7 +166,6 @@ public:
     ColMeta get_col_offset(const TabCol &target) override
     {
         auto pos = get_col(cols(), target);
-
         return *pos;
     }
 

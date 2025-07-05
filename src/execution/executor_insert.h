@@ -44,7 +44,12 @@ class InsertExecutor : public AbstractExecutor {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
             if (col.type != val.type) {
-                throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
+                // if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
+                //     val.f_ = (float)val.i_;
+                //     val.type = TYPE_FLOAT;
+                // } else {
+                //     throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
+                // }
             }
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
@@ -70,8 +75,14 @@ class InsertExecutor : public AbstractExecutor {
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
 
+        // 记录INSERT操作到事务的write_set中以支持回滚
+        if (context_->txn_ != nullptr) {
+            auto write_record = new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_);
+            context_->txn_->append_write_record(write_record);
+        }
+
         // Insert into index
-        for(size_t i = 0; i < tab_.indexes.size(); ++i) { //遍歷所有索引
+        for(size_t i = 0; i < tab_.indexes.size(); ++i) {
             auto& index = tab_.indexes[i];
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
             char* key = new char[index.col_tot_len];
