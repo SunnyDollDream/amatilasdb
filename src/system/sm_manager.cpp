@@ -262,13 +262,73 @@ void SmManager::drop_table(const std::string &tab_name, Context *context) {
     fhs_.erase(tab_name);
 }
 
+// show index
+void SmManager::show_indexes(const std::string &tab_name, Context *context){
+    auto &tab = db_.get_table(tab_name);
+
+    std::fstream outfile;
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+    RecordPrinter printer(1);
+    printer.print_separator(context);
+    printer.print_record({"index"}, context);
+    printer.print_separator(context);
+    for (auto &index : tab.indexes) {
+        // for output.txt content
+        std::string tmp = "| " + tab_name + " | unique | (" + index.cols[0].name;
+        for (size_t i = 1; i < index.cols.size(); i++) {
+            tmp += "," + index.cols[i].name;
+        }
+        tmp += ") |\n";
+        outfile << tmp;
+        printer.print_record({ix_manager_->get_index_name(tab_name, index.cols)}, context);
+    }
+    printer.print_separator(context);
+    outfile.close();
+}
+
 /**
  * @description: 创建索引
  * @param {string&} tab_name 表的名称
  * @param {vector<string>&} col_names 索引包含的字段名称
  * @param {Context*} context
  */
-void SmManager::create_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context) {
+void SmManager::create_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
+    TabMeta& tab_meta = db_.get_table(tab_name);
+    if (context != nullptr) context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
+    if(tab_meta.is_index(col_names)){
+        throw IndexExistsError(tab_name, col_names);
+    }
+    std::vector<ColMeta> index_cols;
+    for (const std::string& col_name:col_names)
+        index_cols.emplace_back(*tab_meta.get_col(col_name));
+    ix_manager_->create_index(tab_name, index_cols);
+    std::unique_ptr<IxIndexHandle> index = ix_manager_->open_index(tab_name, index_cols);
+    int col_tot_len = 0;
+    for (const ColMeta& index_col:index_cols){
+        col_tot_len+=index_col.len;
+    }
+    RmFileHandle* table = fhs_.at(tab_name).get();
+    RmScan rows(table);
+    for (;!rows.is_end();rows.next()){
+        std::unique_ptr<RmRecord> row = table->get_record(rows.rid(),context);
+        if (rows.rid().slot_no < 0 && rows.rid().page_no == 0) break;
+        int offset = 0;
+        char key[col_tot_len];
+        for (auto & index_col : index_cols){
+            memcpy(key + offset,row->data + index_col.offset,index_col.len);
+            offset += index_col.len;
+        }
+        try {
+            index->insert_entry(key,rows.rid(),context == nullptr? nullptr:context->txn_);
+        }catch (RMDBError& e) {
+            ix_manager_->close_index(index.get());
+            ix_manager_->destroy_index(tab_name,col_names);
+            throw RMDBError("index unique check error -- SmManager::create_index");
+        }
+    }
+    tab_meta.indexes.emplace_back(IndexMeta{tab_name,col_tot_len,static_cast<int>(index_cols.size()),index_cols});
+    ihs_.emplace(ix_manager_->get_index_name(tab_name,col_names),std::move(index));
+    flush_meta();
 }
 
 /**
@@ -277,7 +337,24 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
  * @param {vector<string>&} col_names 索引包含的字段名称
  * @param {Context*} context
  */
-void SmManager::drop_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context) {
+void SmManager::drop_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
+    if (!ix_manager_->exists(tab_name, col_names)) {
+        throw IndexNotFoundError(tab_name, col_names);
+    }
+    std::string index_name = ix_manager_->get_index_name(tab_name, col_names);
+    IxIndexHandle *index = ihs_.at(index_name).get();
+    //清除缓存
+    for (int i = 0;i < index->get_pages_num();i++){
+        PageId page_id = {index->get_fd(),i};
+        while(buffer_pool_manager_->unpin_page(page_id, true));
+        buffer_pool_manager_->delete_page(page_id);
+    }
+    ix_manager_->close_index(index);
+    ix_manager_->destroy_index(tab_name, col_names);
+    ihs_.erase(index_name);
+    TabMeta &tab = db_.get_table(tab_name);
+    tab.indexes.erase(tab.get_index_meta(col_names));
+    flush_meta();
 }
 
 /**
@@ -286,9 +363,10 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
  * @param {vector<ColMeta>&} 索引包含的字段元数据
  * @param {Context*} context
  */
-void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMeta> &cols, Context *context) {
+void SmManager::drop_index(const std::string& tab_name, const std::vector<ColMeta>& cols, Context* context) {
+    std::vector<std::string> col_names;
+    for (const ColMeta& col:cols) {
+        col_names.push_back(col.name);
+    }
+    drop_index(tab_name, col_names, context);
 }
-
-
-
-

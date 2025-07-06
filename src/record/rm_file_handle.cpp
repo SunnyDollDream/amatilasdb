@@ -181,7 +181,7 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
  */
 RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
     // 检查页面号是否有效
-    if (page_no < 0 || page_no >= file_hdr_.num_pages) {
+    if (page_no < 0 || page_no > file_hdr_.num_pages) {
         auto file_name = disk_manager_->get_file_name(fd_);
         throw PageNotExistError(file_name, page_no);
     }
