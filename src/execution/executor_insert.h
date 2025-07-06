@@ -69,7 +69,7 @@ class InsertExecutor : public AbstractExecutor {
                 std::cout << "[DEBUG] Creating INSERT log for table: " << tab_name_ << std::endl;
                 RmRecord log_record(rec.size, rec.data);
                 std::cout << "[DEBUG] Created RmRecord for log, size: " << rec.size << std::endl;
-                InsertLogRecord insert_log(context_->txn_->get_transaction_id(), log_record, rid_, tab_name_);
+                InsertLogRecord insert_log(context_->txn_->get_transaction_id(), log_record, rid_, tab_name_, context_->txn_->get_prev_lsn());
                 std::cout << "[DEBUG] Created InsertLogRecord" << std::endl;
                 lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&insert_log);
                 std::cout << "[DEBUG] Added log to buffer, LSN: " << lsn << std::endl;

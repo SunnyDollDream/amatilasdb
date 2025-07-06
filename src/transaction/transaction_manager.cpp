@@ -58,6 +58,14 @@ Transaction *TransactionManager::begin(Transaction *txn,
     running_txns_.insert(txn->get_transaction_id());
     lock.unlock();
 
+    // 记录BEGIN日志
+    if (log_manager != nullptr) {
+        BeginLogRecord begin_log(txn->get_transaction_id());
+        begin_log.prev_lsn_ = txn->get_prev_lsn();
+        lsn_t lsn = log_manager->add_log_to_buffer(&begin_log);
+        txn->set_prev_lsn(lsn);
+    }
+
     // 4
     return txn;
 

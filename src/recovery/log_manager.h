@@ -16,7 +16,6 @@ See the Mulan PSL v2 for more details. */
 #include <iostream>
 #include <mutex>
 
-
 /* 日志记录对应操作的类型 */
 enum LogType : int {
   UPDATE = 0,
@@ -27,8 +26,9 @@ enum LogType : int {
   ABORT,
   STATIC_CHECKPOINT
 };
-static std::string LogTypeStr[] = {"UPDATE", "INSERT", "DELETE", "BEGIN",
-                                   "COMMIT", "ABORT", "STATIC_CHECKPOINT"};
+static std::string LogTypeStr[] = {
+    "UPDATE", "INSERT", "DELETE",           "BEGIN",
+    "COMMIT", "ABORT",  "STATIC_CHECKPOINT"};
 
 class LogRecord {
 public:
@@ -103,17 +103,11 @@ public:
     prev_lsn_ = INVALID_LSN;
   }
 
-  CommitLogRecord(txn_id_t txn_id) : CommitLogRecord() {
-    log_tid_ = txn_id;
-  }
+  CommitLogRecord(txn_id_t txn_id) : CommitLogRecord() { log_tid_ = txn_id; }
 
-  void serialize(char *dest) const override {
-    LogRecord::serialize(dest);
-  }
+  void serialize(char *dest) const override { LogRecord::serialize(dest); }
 
-  void deserialize(const char *src) override {
-    LogRecord::deserialize(src);
-  }
+  void deserialize(const char *src) override { LogRecord::deserialize(src); }
 
   void format_print() override {
     std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
@@ -134,17 +128,11 @@ public:
     prev_lsn_ = INVALID_LSN;
   }
 
-  AbortLogRecord(txn_id_t txn_id) : AbortLogRecord() {
-    log_tid_ = txn_id;
-  }
+  AbortLogRecord(txn_id_t txn_id) : AbortLogRecord() { log_tid_ = txn_id; }
 
-  void serialize(char *dest) const override {
-    LogRecord::serialize(dest);
-  }
+  void serialize(char *dest) const override { LogRecord::serialize(dest); }
 
-  void deserialize(const char *src) override {
-    LogRecord::deserialize(src);
-  }
+  void deserialize(const char *src) override { LogRecord::deserialize(src); }
 
   void format_print() override {
     std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
@@ -160,61 +148,75 @@ public:
     log_tot_len_ = LOG_HEADER_SIZE;
     log_tid_ = INVALID_TXN_ID;
     prev_lsn_ = INVALID_LSN;
-    table_name_ = nullptr;
   }
+  
   InsertLogRecord(txn_id_t txn_id, RmRecord &insert_value, Rid &rid,
-                  std::string table_name)
-      : InsertLogRecord() {
+                  std::string &table_name, lsn_t prev_lsn) {
+    log_type_ = LogType::INSERT;
+    lsn_ = INVALID_LSN;
     log_tid_ = txn_id;
-    insert_value_ = insert_value;
+    prev_lsn_ = prev_lsn;
+    table_name_ = table_name;
     rid_ = rid;
-    log_tot_len_ += sizeof(int);
-    log_tot_len_ += insert_value_.size;
-    log_tot_len_ += sizeof(Rid);
-    table_name_size_ = table_name.length();
-    table_name_ = new char[table_name_size_];
-    memcpy(table_name_, table_name.c_str(), table_name_size_);
-    log_tot_len_ += sizeof(size_t) + table_name_size_;
+    insert_value_ = insert_value;
+
+    log_tot_len_ = LOG_HEADER_SIZE + sizeof(rid_) + sizeof(int) +
+                   table_name_.size() + sizeof(int) + insert_value_.size;
   }
 
-  // 把insert日志记录序列化到dest中
   void serialize(char *dest) const override {
-    LogRecord::serialize(dest);
-    int offset = OFFSET_LOG_DATA;
-    memcpy(dest + offset, &insert_value_.size, sizeof(int));
+    memcpy(dest + OFFSET_LOG_TYPE, &log_type_, sizeof(LogType));
+    memcpy(dest + OFFSET_LSN, &lsn_, sizeof(lsn_t));
+    memcpy(dest + OFFSET_LOG_TOT_LEN, &log_tot_len_, sizeof(uint32_t));
+    memcpy(dest + OFFSET_LOG_TID, &log_tid_, sizeof(txn_id_t));
+    memcpy(dest + OFFSET_PREV_LSN, &prev_lsn_, sizeof(lsn_t));
+
+    int offset = LOG_HEADER_SIZE;
+    memcpy(dest + offset, &rid_, sizeof(rid_));
+    offset += sizeof(rid_);
+
+    int table_name_size = table_name_.size();
+    memcpy(dest + offset, &table_name_size, sizeof(int));
     offset += sizeof(int);
-    memcpy(dest + offset, insert_value_.data, insert_value_.size);
-    offset += insert_value_.size;
-    memcpy(dest + offset, &rid_, sizeof(Rid));
-    offset += sizeof(Rid);
-    memcpy(dest + offset, &table_name_size_, sizeof(size_t));
-    offset += sizeof(size_t);
-    memcpy(dest + offset, table_name_, table_name_size_);
+    memcpy(dest + offset, table_name_.c_str(), table_name_size);
+    offset += table_name_size;
+
+    int insert_value_size = insert_value_.size;
+    memcpy(dest + offset, &insert_value_size, sizeof(int));
+    offset += sizeof(int);
+    memcpy(dest + offset, insert_value_.data, insert_value_size);
   }
   // 从src中反序列化出一条Insert日志记录
   void deserialize(const char *src) override {
-    LogRecord::deserialize(src);
-    insert_value_.Deserialize(src + OFFSET_LOG_DATA);
-    int offset = OFFSET_LOG_DATA + insert_value_.size + sizeof(int);
+    log_type_ = *reinterpret_cast<const LogType *>(src + OFFSET_LOG_TYPE);
+    lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_LSN);
+    log_tot_len_ =
+        *reinterpret_cast<const uint32_t *>(src + OFFSET_LOG_TOT_LEN);
+    log_tid_ = *reinterpret_cast<const txn_id_t *>(src + OFFSET_LOG_TID);
+    prev_lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_PREV_LSN);
+
+    int offset = LOG_HEADER_SIZE;
     rid_ = *reinterpret_cast<const Rid *>(src + offset);
-    offset += sizeof(Rid);
-    table_name_size_ = *reinterpret_cast<const size_t *>(src + offset);
-    offset += sizeof(size_t);
-    table_name_ = new char[table_name_size_];
-    memcpy(table_name_, src + offset, table_name_size_);
-  }
-  void format_print() override {
-    printf("insert record\n");
-    LogRecord::format_print();
-    printf("insert_value: %s\n", insert_value_.data);
-    printf("insert rid: %d, %d\n", rid_.page_no, rid_.slot_no);
-    printf("table name: %s\n", table_name_);
+    offset += sizeof(rid_);
+
+    int table_name_size = *reinterpret_cast<const int *>(src + offset);
+    offset += sizeof(int);
+    table_name_ = std::string(src + offset, table_name_size);
+    offset += table_name_size;
+
+    // 使用Deserialize方法来正确处理RmRecord的内存管理
+    insert_value_.Deserialize(src + offset);
   }
 
-  RmRecord insert_value_;  // 插入的记录
-  Rid rid_;                // 记录插入的位置
-  char *table_name_;       // 插入记录的表名称
-  size_t table_name_size_; // 表名称的大小
+  void format_print() override {
+    printf("insert record: [%ld, %d, %d, %s, (%d, %d)]\n", log_tid_, lsn_,
+           prev_lsn_, table_name_.c_str(), rid_.page_no, rid_.slot_no);
+  }
+
+public:
+  std::string table_name_;
+  Rid rid_;
+  RmRecord insert_value_;
 };
 
 /**
@@ -222,6 +224,14 @@ public:
  */
 class DeleteLogRecord : public LogRecord {
 public:
+  DeleteLogRecord() {
+    log_type_ = LogType::DELETE;
+    lsn_ = INVALID_LSN;
+    log_tot_len_ = LOG_HEADER_SIZE;
+    log_tid_ = INVALID_TXN_ID;
+    prev_lsn_ = INVALID_LSN;
+  }
+  
   DeleteLogRecord(txn_id_t txn_id, RmRecord &delete_value, Rid &rid,
                   std::string &table_name, lsn_t prev_lsn) {
     log_type_ = LogType::DELETE;
@@ -276,15 +286,12 @@ public:
     table_name_ = std::string(src + offset, table_name_size);
     offset += table_name_size;
 
-    int delete_value_size = *reinterpret_cast<const int *>(src + offset);
-    offset += sizeof(int);
-    delete_value_.size = delete_value_size;
-    delete_value_.data = new char[delete_value_size];
-    memcpy(delete_value_.data, src + offset, delete_value_size);
+    // 使用Deserialize方法来正确处理RmRecord的内存管理
+    delete_value_.Deserialize(src + offset);
   }
 
   void format_print() override {
-    printf("delete record: [%d, %d, %d, %s, (%d, %d)]\n", log_tid_, lsn_,
+    printf("delete record: [%ld, %d, %d, %s, (%d, %d)]\n", log_tid_, lsn_,
            prev_lsn_, table_name_.c_str(), rid_.page_no, rid_.slot_no);
   }
 
@@ -299,6 +306,14 @@ public:
  */
 class UpdateLogRecord : public LogRecord {
 public:
+  UpdateLogRecord() {
+    log_type_ = LogType::UPDATE;
+    lsn_ = INVALID_LSN;
+    log_tot_len_ = LOG_HEADER_SIZE;
+    log_tid_ = INVALID_TXN_ID;
+    prev_lsn_ = INVALID_LSN;
+  }
+  
   UpdateLogRecord(txn_id_t txn_id, RmRecord &old_value, RmRecord &new_value,
                   Rid &rid, std::string &table_name, lsn_t prev_lsn) {
     log_type_ = LogType::UPDATE;
@@ -361,22 +376,15 @@ public:
     table_name_ = std::string(src + offset, table_name_size);
     offset += table_name_size;
 
-    int old_value_size = *reinterpret_cast<const int *>(src + offset);
-    offset += sizeof(int);
-    old_value_.size = old_value_size;
-    old_value_.data = new char[old_value_size];
-    memcpy(old_value_.data, src + offset, old_value_size);
-    offset += old_value_size;
+    // 使用Deserialize方法来正确处理RmRecord的内存管理
+    old_value_.Deserialize(src + offset);
+    offset += sizeof(int) + old_value_.size;
 
-    int new_value_size = *reinterpret_cast<const int *>(src + offset);
-    offset += sizeof(int);
-    new_value_.size = new_value_size;
-    new_value_.data = new char[new_value_size];
-    memcpy(new_value_.data, src + offset, new_value_size);
+    new_value_.Deserialize(src + offset);
   }
 
   void format_print() override {
-    printf("update record: [%d, %d, %d, %s, (%d, %d)]\n", log_tid_, lsn_,
+    printf("update record: [%ld, %d, %d, %s, (%d, %d)]\n", log_tid_, lsn_,
            prev_lsn_, table_name_.c_str(), rid_.page_no, rid_.slot_no);
   }
 
@@ -419,13 +427,9 @@ public:
     prev_lsn_ = INVALID_LSN;
   }
 
-  void serialize(char *dest) const override {
-    LogRecord::serialize(dest);
-  }
+  void serialize(char *dest) const override { LogRecord::serialize(dest); }
 
-  void deserialize(const char *src) override {
-    LogRecord::deserialize(src);
-  }
+  void deserialize(const char *src) override { LogRecord::deserialize(src); }
 
   void format_print() override {
     std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
@@ -443,16 +447,16 @@ public:
   lsn_t create_checkpoint();
 
   LogBuffer *get_log_buffer() { return &log_buffer_; }
-  
+
   // 获取全局LSN
   lsn_t get_global_lsn() { return global_lsn_.load(); }
-  
+
   // 获取已持久化LSN
   lsn_t get_persist_lsn() { return persist_lsn_; }
-  
+
   // 获取检查点LSN
   lsn_t get_checkpoint_lsn() { return checkpoint_lsn_.load(); }
-  
+
   // 设置检查点LSN
   void set_checkpoint_lsn(lsn_t lsn) { checkpoint_lsn_.store(lsn); }
 

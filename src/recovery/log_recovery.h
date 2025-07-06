@@ -16,7 +16,6 @@ See the Mulan PSL v2 for more details. */
 #include <set>
 #include <unordered_map>
 
-
 class RedoLogsInPage {
 public:
   RedoLogsInPage() { table_file_ = nullptr; }
@@ -38,7 +37,6 @@ public:
   void analyze();
   void redo();
   void undo();
-  void recover();
 
   // 基于静态检查点的恢复
   void recover_from_checkpoint();
@@ -66,6 +64,7 @@ private:
 
   std::unordered_map<txn_id_t, lsn_t> lsn_mapping_; // 事务ID到最后LSN的映射
   std::set<txn_id_t> active_txn_;                   // 活跃事务集合
+  std::set<txn_id_t> committed_txns_;               // 已提交事务集合
 
   // 基于静态检查点的恢复相关
   lsn_t checkpoint_start_lsn_ = INVALID_LSN; // 检查点开始的LSN
