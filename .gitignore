@@ -4,6 +4,7 @@
 .trae
 # macos
 .DS_Store
+.cache
 
 # build
 /build/
