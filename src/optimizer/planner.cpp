@@ -870,6 +870,21 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         std::shared_ptr<Plan> projection = generate_select_plan(std::move(query), context);
         plannerRoot = std::make_shared<DMLPlan>(T_select, projection, std::string(), std::vector<Value>(),
                                                     std::vector<Condition>(), std::vector<SetClause>());
+    } else if (auto x = std::dynamic_pointer_cast<ast::TxnBegin>(query->parse)) {
+        // transaction begin
+        plannerRoot = std::make_shared<OtherPlan>(T_Transaction_begin, "");
+    } else if (auto x = std::dynamic_pointer_cast<ast::TxnCommit>(query->parse)) {
+        // transaction commit
+        plannerRoot = std::make_shared<OtherPlan>(T_Transaction_commit, "");
+    } else if (auto x = std::dynamic_pointer_cast<ast::TxnAbort>(query->parse)) {
+        // transaction abort
+        plannerRoot = std::make_shared<OtherPlan>(T_Transaction_abort, "");
+    } else if (auto x = std::dynamic_pointer_cast<ast::TxnRollback>(query->parse)) {
+        // transaction rollback
+        plannerRoot = std::make_shared<OtherPlan>(T_Transaction_rollback, "");
+    } else if (auto x = std::dynamic_pointer_cast<ast::CreateCheckpoint>(query->parse)) {
+        // create checkpoint
+        plannerRoot = std::make_shared<OtherPlan>(T_CreateCheckpoint, "");
     } else {
         throw InternalError("Unexpected AST root");
     }

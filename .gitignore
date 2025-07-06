@@ -2,8 +2,10 @@
 .idea/
 .vscode/
 .trae
+.cankao
 # macos
 .DS_Store
+.cache
 
 # build
 /build/

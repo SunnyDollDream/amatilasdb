@@ -63,6 +63,9 @@ namespace ast {
     struct TxnRollback : public TreeNode {
     };
 
+    struct CreateCheckpoint : public TreeNode {
+    };
+
     struct TypeLen : public TreeNode {
         SvType type;
         int len;

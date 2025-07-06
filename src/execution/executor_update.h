@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "recovery/log_manager.h"
 
 class UpdateExecutor : public AbstractExecutor {
 private:
@@ -60,13 +61,7 @@ public:
         for (auto &rid: rids_) {
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
-            
-            // 如果有事务，将原始记录保存到write_set中
-            if (context_->txn_ != nullptr) {
-                WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
-                context_->txn_->append_write_record(write_record);
-            }
-            
+
             auto rec = fh_->get_record(rid, context_);
             old_rec = *rec;
             // 生成新记录（保留字段更新逻辑）
@@ -86,10 +81,23 @@ public:
                 }
             }
             new_rec = *rec;
+            // 如果有事务，将原始记录保存到write_set中并记录日志
+            if (context_->txn_ != nullptr) {
+                WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
+                context_->txn_->append_write_record(write_record);
+
+                // 记录UPDATE日志
+                if (context_->log_mgr_ != nullptr) {
+                    RmRecord new_record(rec->size, rec->data);
+                    UpdateLogRecord update_log(context_->txn_->get_transaction_id(), *original_rec, new_record, rid, tab_name_, context_->txn_->get_prev_lsn());
+                    lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
+                    context_->txn_->set_prev_lsn(lsn);
+                }
+            }
+
             // 唯一索引预检查
             for(auto & index : tab_.indexes) {
                 auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-
                 char* old_key = new char[index.col_tot_len];
                 char* new_key = new char[index.col_tot_len];
                 int offset = 0;
@@ -104,6 +112,8 @@ public:
                     if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),new_key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
                         throw RMDBError("insert key not unique! --UpdateExecutor::Next()");
                 }
+                delete[] old_key;
+                delete[] new_key;
             }
             for(auto &index: tab_.indexes) {
                 auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();

@@ -122,6 +122,10 @@ txnStmt:
     {
         $$ = std::make_shared<TxnRollback>();
     }
+    | CREATE STATIC_CHECKPOINT
+    {
+        $$ = std::make_shared<CreateCheckpoint>();
+    }
     ;
 
 dbStmt:

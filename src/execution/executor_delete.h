@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "recovery/log_manager.h"
 
 class DeleteExecutor : public AbstractExecutor
 {
@@ -49,6 +50,13 @@ public:
                 auto original_record = fh_->get_record(rid, context_);
                 auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);
                 context_->txn_->append_write_record(write_record);
+                
+                // 记录DELETE日志
+                if (context_->log_mgr_ != nullptr) {
+                    DeleteLogRecord delete_log(context_->txn_->get_transaction_id(), *original_record, rid, tab_name_, context_->txn_->get_prev_lsn());
+                    lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&delete_log);
+                    context_->txn_->set_prev_lsn(lsn);
+                }
             }
 
             //删除对应索引
