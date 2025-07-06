@@ -79,7 +79,7 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
 
     // 记录COMMIT日志
     if (log_manager != nullptr) {
-        CommitLogRecord commit_log(txn->get_transaction_id(), txn->get_prev_lsn());
+        CommitLogRecord commit_log(txn->get_transaction_id());
         lsn_t lsn = log_manager->add_log_to_buffer(&commit_log);
         txn->set_prev_lsn(lsn);
     }

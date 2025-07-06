@@ -22,13 +22,13 @@ enum LogType : int {
   UPDATE = 0,
   INSERT,
   DELETE,
-  begin,
-  commit,
+  BEGIN,
+  COMMIT,
   ABORT,
-  CHECKPOINT
+  STATIC_CHECKPOINT
 };
-static std::string LogTypeStr[] = {"UPDATE", "INSERT", "DELETE",    "BEGIN",
-                                   "COMMIT", "ABORT",  "CHECKPOINT"};
+static std::string LogTypeStr[] = {"UPDATE", "INSERT", "DELETE", "BEGIN",
+                                   "COMMIT", "ABORT", "STATIC_CHECKPOINT"};
 
 class LogRecord {
 public:
@@ -73,7 +73,7 @@ public:
 class BeginLogRecord : public LogRecord {
 public:
   BeginLogRecord() {
-    log_type_ = LogType::begin;
+    log_type_ = LogType::BEGIN;
     lsn_ = INVALID_LSN;
     log_tot_len_ = LOG_HEADER_SIZE;
     log_tid_ = INVALID_TXN_ID;
@@ -91,72 +91,64 @@ public:
 };
 
 /**
- * TODO: commit操作的日志记录
+ * commit操作的日志记录
  */
 class CommitLogRecord : public LogRecord {
 public:
-  CommitLogRecord(txn_id_t txn_id, lsn_t prev_lsn) {
-    log_type_ = LogType::commit;
+  CommitLogRecord() {
+    log_type_ = LogType::COMMIT;
     lsn_ = INVALID_LSN;
     log_tot_len_ = LOG_HEADER_SIZE;
+    log_tid_ = INVALID_TXN_ID;
+    prev_lsn_ = INVALID_LSN;
+  }
+
+  CommitLogRecord(txn_id_t txn_id) : CommitLogRecord() {
     log_tid_ = txn_id;
-    prev_lsn_ = prev_lsn;
   }
 
   void serialize(char *dest) const override {
-    memcpy(dest + OFFSET_LOG_TYPE, &log_type_, sizeof(LogType));
-    memcpy(dest + OFFSET_LSN, &lsn_, sizeof(lsn_t));
-    memcpy(dest + OFFSET_LOG_TOT_LEN, &log_tot_len_, sizeof(uint32_t));
-    memcpy(dest + OFFSET_LOG_TID, &log_tid_, sizeof(txn_id_t));
-    memcpy(dest + OFFSET_PREV_LSN, &prev_lsn_, sizeof(lsn_t));
+    LogRecord::serialize(dest);
   }
 
   void deserialize(const char *src) override {
-    log_type_ = *reinterpret_cast<const LogType *>(src + OFFSET_LOG_TYPE);
-    lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_LSN);
-    log_tot_len_ =
-        *reinterpret_cast<const uint32_t *>(src + OFFSET_LOG_TOT_LEN);
-    log_tid_ = *reinterpret_cast<const txn_id_t *>(src + OFFSET_LOG_TID);
-    prev_lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_PREV_LSN);
+    LogRecord::deserialize(src);
   }
 
   void format_print() override {
-    printf("commit record: [%d, %d, %d]\n", log_tid_, lsn_, prev_lsn_);
+    std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
+    LogRecord::format_print();
   }
 };
 
 /**
- * TODO: abort操作的日志记录
+ * abort操作的日志记录
  */
 class AbortLogRecord : public LogRecord {
 public:
-  AbortLogRecord(txn_id_t txn_id, lsn_t prev_lsn) {
+  AbortLogRecord() {
     log_type_ = LogType::ABORT;
     lsn_ = INVALID_LSN;
     log_tot_len_ = LOG_HEADER_SIZE;
+    log_tid_ = INVALID_TXN_ID;
+    prev_lsn_ = INVALID_LSN;
+  }
+
+  AbortLogRecord(txn_id_t txn_id) : AbortLogRecord() {
     log_tid_ = txn_id;
-    prev_lsn_ = prev_lsn;
   }
 
   void serialize(char *dest) const override {
-    memcpy(dest + OFFSET_LOG_TYPE, &log_type_, sizeof(LogType));
-    memcpy(dest + OFFSET_LSN, &lsn_, sizeof(lsn_t));
-    memcpy(dest + OFFSET_LOG_TOT_LEN, &log_tot_len_, sizeof(uint32_t));
-    memcpy(dest + OFFSET_LOG_TID, &log_tid_, sizeof(txn_id_t));
-    memcpy(dest + OFFSET_PREV_LSN, &prev_lsn_, sizeof(lsn_t));
+    LogRecord::serialize(dest);
   }
 
   void deserialize(const char *src) override {
-    log_type_ = *reinterpret_cast<const LogType *>(src + OFFSET_LOG_TYPE);
-    lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_LSN);
-    log_tot_len_ =
-        *reinterpret_cast<const uint32_t *>(src + OFFSET_LOG_TOT_LEN);
-    log_tid_ = *reinterpret_cast<const txn_id_t *>(src + OFFSET_LOG_TID);
-    prev_lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_PREV_LSN);
+    LogRecord::deserialize(src);
   }
 
   void format_print() override {
-    printf("abort record: [%d, %d, %d]\n", log_tid_, lsn_, prev_lsn_);
+    std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
+    LogRecord::format_print();
   }
 };
 
@@ -415,48 +407,30 @@ public:
 };
 
 /**
- * TODO: checkpoint操作的日志记录
+ * 静态检查点操作的日志记录
  */
-class CheckpointLogRecord : public LogRecord {
+class StaticCheckpointLogRecord : public LogRecord {
 public:
-  CheckpointLogRecord(lsn_t checkpoint_lsn) {
-    log_type_ = LogType::CHECKPOINT;
+  StaticCheckpointLogRecord() {
+    log_type_ = LogType::STATIC_CHECKPOINT;
     lsn_ = INVALID_LSN;
-    log_tot_len_ = LOG_HEADER_SIZE + sizeof(lsn_t);
+    log_tot_len_ = LOG_HEADER_SIZE;
     log_tid_ = INVALID_TXN_ID;
     prev_lsn_ = INVALID_LSN;
-    checkpoint_lsn_ = checkpoint_lsn;
   }
 
   void serialize(char *dest) const override {
-    memcpy(dest + OFFSET_LOG_TYPE, &log_type_, sizeof(LogType));
-    memcpy(dest + OFFSET_LSN, &lsn_, sizeof(lsn_t));
-    memcpy(dest + OFFSET_LOG_TOT_LEN, &log_tot_len_, sizeof(uint32_t));
-    memcpy(dest + OFFSET_LOG_TID, &log_tid_, sizeof(txn_id_t));
-    memcpy(dest + OFFSET_PREV_LSN, &prev_lsn_, sizeof(lsn_t));
-
-    int offset = LOG_HEADER_SIZE;
-    memcpy(dest + offset, &checkpoint_lsn_, sizeof(lsn_t));
+    LogRecord::serialize(dest);
   }
 
   void deserialize(const char *src) override {
-    log_type_ = *reinterpret_cast<const LogType *>(src + OFFSET_LOG_TYPE);
-    lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_LSN);
-    log_tot_len_ =
-        *reinterpret_cast<const uint32_t *>(src + OFFSET_LOG_TOT_LEN);
-    log_tid_ = *reinterpret_cast<const txn_id_t *>(src + OFFSET_LOG_TID);
-    prev_lsn_ = *reinterpret_cast<const lsn_t *>(src + OFFSET_PREV_LSN);
-
-    int offset = LOG_HEADER_SIZE;
-    checkpoint_lsn_ = *reinterpret_cast<const lsn_t *>(src + offset);
+    LogRecord::deserialize(src);
   }
 
   void format_print() override {
-    printf("checkpoint record: [%d, %d]\n", lsn_, checkpoint_lsn_);
+    std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
+    LogRecord::format_print();
   }
-
-public:
-  lsn_t checkpoint_lsn_;
 };
 
 /* 日志管理器，负责把日志写入日志缓冲区，以及把日志缓冲区中的内容写入磁盘中 */
@@ -469,6 +443,18 @@ public:
   lsn_t create_checkpoint();
 
   LogBuffer *get_log_buffer() { return &log_buffer_; }
+  
+  // 获取全局LSN
+  lsn_t get_global_lsn() { return global_lsn_.load(); }
+  
+  // 获取已持久化LSN
+  lsn_t get_persist_lsn() { return persist_lsn_; }
+  
+  // 获取检查点LSN
+  lsn_t get_checkpoint_lsn() { return checkpoint_lsn_.load(); }
+  
+  // 设置检查点LSN
+  void set_checkpoint_lsn(lsn_t lsn) { checkpoint_lsn_.store(lsn); }
 
 private:
   std::atomic<lsn_t> global_lsn_{0}; // 全局lsn，递增，用于为每条记录分发lsn

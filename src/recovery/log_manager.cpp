@@ -56,7 +56,7 @@ void LogManager::flush_log_to_disk() {
 }
 
 /**
- * @description: 创建检查点，返回检查点的LSN
+ * @description: 创建静态检查点，返回检查点的LSN
  * @return {lsn_t} 检查点的LSN
  */
 lsn_t LogManager::create_checkpoint() {
@@ -65,18 +65,27 @@ lsn_t LogManager::create_checkpoint() {
     // 先刷新所有日志到磁盘
     flush_log_to_disk();
     
-    // 创建检查点日志记录
-    lsn_t current_lsn = global_lsn_.load();
-    CheckpointLogRecord checkpoint_record(current_lsn);
+    // 创建静态检查点日志记录
+    StaticCheckpointLogRecord checkpoint_record;
     
-    // 添加检查点日志到缓冲区
-    lsn_t checkpoint_lsn = add_log_to_buffer(&checkpoint_record);
+    // 分配LSN并添加到缓冲区（避免重复加锁）
+    lsn_t lsn = global_lsn_.fetch_add(1);
+    checkpoint_record.lsn_ = lsn;
+    
+    // 检查缓冲区是否有足够空间
+    if (log_buffer_.is_full(checkpoint_record.log_tot_len_)) {
+        flush_log_to_disk();
+    }
+    
+    // 将检查点记录序列化到缓冲区
+    checkpoint_record.serialize(log_buffer_.buffer_ + log_buffer_.offset_);
+    log_buffer_.offset_ += checkpoint_record.log_tot_len_;
     
     // 再次刷新到磁盘，确保检查点记录持久化
     flush_log_to_disk();
     
     // 更新检查点LSN
-    checkpoint_lsn_.store(checkpoint_lsn);
+    checkpoint_lsn_ = lsn;
     
-    return checkpoint_lsn;
+    return lsn;
 }

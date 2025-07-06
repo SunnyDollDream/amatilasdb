@@ -35,7 +35,7 @@ void RecoveryManager::analyze() {
         LogType log_type = *reinterpret_cast<LogType*>(log_data + offset + OFFSET_LOG_TYPE);
         
         switch (log_type) {
-            case LogType::begin: {
+            case LogType::BEGIN: {
                 BeginLogRecord* begin_record = new BeginLogRecord(INVALID_TXN_ID);
                 begin_record->deserialize(log_data + offset);
                 active_txn_.insert(begin_record->log_tid_);
@@ -43,15 +43,15 @@ void RecoveryManager::analyze() {
                 log_record = begin_record;
                 break;
             }
-            case LogType::commit: {
-                CommitLogRecord* commit_record = new CommitLogRecord(INVALID_TXN_ID, INVALID_LSN);
+            case LogType::COMMIT: {
+                CommitLogRecord* commit_record = new CommitLogRecord(INVALID_TXN_ID);
                 commit_record->deserialize(log_data + offset);
                 active_txn_.erase(commit_record->log_tid_);
                 log_record = commit_record;
                 break;
             }
             case LogType::ABORT: {
-                AbortLogRecord* abort_record = new AbortLogRecord(INVALID_TXN_ID, INVALID_LSN);
+                AbortLogRecord* abort_record = new AbortLogRecord(INVALID_TXN_ID);
                 abort_record->deserialize(log_data + offset);
                 active_txn_.erase(abort_record->log_tid_);
                 log_record = abort_record;
@@ -87,9 +87,13 @@ void RecoveryManager::analyze() {
                 log_record = update_record;
                 break;
             }
-            case LogType::CHECKPOINT: {
-                CheckpointLogRecord* checkpoint_record = new CheckpointLogRecord(INVALID_LSN);
+            case LogType::STATIC_CHECKPOINT: {
+                StaticCheckpointLogRecord* checkpoint_record = new StaticCheckpointLogRecord();
                 checkpoint_record->deserialize(log_data + offset);
+                // 遇到静态检查点，清空之前的状态，从检查点开始重新分析
+                active_txn_.clear();
+                lsn_mapping_.clear();
+                log_manager_->set_checkpoint_lsn(checkpoint_record->lsn_);
                 log_record = checkpoint_record;
                 break;
             }
@@ -101,6 +105,272 @@ void RecoveryManager::analyze() {
         } else {
             break;
         }
+    }
+    
+    delete[] log_data;
+}
+
+/**
+ * @description: 基于静态检查点的故障恢复
+ */
+void RecoveryManager::recover_from_checkpoint() {
+    printf("Starting checkpoint-based crash recovery...\n");
+    
+    // 获取最后一个检查点的LSN
+    lsn_t checkpoint_lsn = get_last_checkpoint_lsn();
+    
+    if (checkpoint_lsn == INVALID_LSN) {
+        printf("No checkpoint found, performing full recovery...\n");
+        recover();
+        return;
+    }
+    
+    printf("Found checkpoint at LSN %d, starting recovery from checkpoint...\n", checkpoint_lsn);
+    
+    // 从检查点开始分析
+    analyze_from_lsn(checkpoint_lsn);
+    printf("Analysis phase completed from checkpoint. Active transactions: %zu\n", active_txn_.size());
+    
+    // 从检查点开始重做
+    redo_from_lsn(checkpoint_lsn);
+    printf("Redo phase completed from checkpoint.\n");
+    
+    // 回滚未完成的事务
+    undo();
+    printf("Undo phase completed.\n");
+    
+    printf("Checkpoint-based crash recovery completed successfully.\n");
+}
+
+/**
+ * @description: 获取最后一个检查点的LSN
+ */
+lsn_t RecoveryManager::get_last_checkpoint_lsn() {
+    // 读取日志文件
+    int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
+    if (log_file_size <= 0) {
+        return INVALID_LSN;
+    }
+    
+    char* log_data = new char[log_file_size];
+    disk_manager_->read_log(log_data, log_file_size, 0);
+    
+    lsn_t last_checkpoint_lsn = INVALID_LSN;
+    
+    // 扫描日志文件，找到最后一个检查点
+    int offset = 0;
+    while (offset < log_file_size) {
+        LogType log_type = *reinterpret_cast<LogType*>(log_data + offset + OFFSET_LOG_TYPE);
+        
+        if (log_type == LogType::STATIC_CHECKPOINT) {
+            StaticCheckpointLogRecord checkpoint_record;
+            checkpoint_record.deserialize(log_data + offset);
+            last_checkpoint_lsn = checkpoint_record.lsn_;
+        }
+        
+        uint32_t log_len = *reinterpret_cast<uint32_t*>(log_data + offset + OFFSET_LOG_TOT_LEN);
+        offset += log_len;
+    }
+    
+    delete[] log_data;
+    return last_checkpoint_lsn;
+}
+
+/**
+ * @description: 从指定LSN开始分析日志
+ */
+void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
+    // 清空之前的状态
+    lsn_mapping_.clear();
+    active_txn_.clear();
+    
+    // 读取日志文件
+    int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
+    if (log_file_size <= 0) {
+        printf("Log file does not exist or is empty, skipping analysis phase.\n");
+        return;
+    }
+    
+    char* log_data = new char[log_file_size];
+    disk_manager_->read_log(log_data, log_file_size, 0);
+    
+    bool found_start = false;
+    int offset = 0;
+    
+    while (offset < log_file_size) {
+        LogRecord* log_record = nullptr;
+        LogType log_type = *reinterpret_cast<LogType*>(log_data + offset + OFFSET_LOG_TYPE);
+        lsn_t current_lsn = *reinterpret_cast<lsn_t*>(log_data + offset + OFFSET_LSN);
+        
+        // 找到起始LSN
+        if (!found_start && current_lsn >= start_lsn) {
+            found_start = true;
+        }
+        
+        if (found_start) {
+            switch (log_type) {
+                case LogType::BEGIN: {
+                    BeginLogRecord* begin_record = new BeginLogRecord(INVALID_TXN_ID);
+                    begin_record->deserialize(log_data + offset);
+                    active_txn_.insert(begin_record->log_tid_);
+                    lsn_mapping_[begin_record->log_tid_] = begin_record->lsn_;
+                    log_record = begin_record;
+                    break;
+                }
+                case LogType::COMMIT: {
+                    CommitLogRecord* commit_record = new CommitLogRecord(INVALID_TXN_ID);
+                    commit_record->deserialize(log_data + offset);
+                    active_txn_.erase(commit_record->log_tid_);
+                    log_record = commit_record;
+                    break;
+                }
+                case LogType::ABORT: {
+                    AbortLogRecord* abort_record = new AbortLogRecord(INVALID_TXN_ID);
+                    abort_record->deserialize(log_data + offset);
+                    active_txn_.erase(abort_record->log_tid_);
+                    log_record = abort_record;
+                    break;
+                }
+                case LogType::INSERT: {
+                    RmRecord temp_record;
+                    Rid temp_rid;
+                    std::string temp_table;
+                    InsertLogRecord* insert_record = new InsertLogRecord(INVALID_TXN_ID, temp_record, temp_rid, temp_table);
+                    insert_record->deserialize(log_data + offset);
+                    lsn_mapping_[insert_record->log_tid_] = insert_record->lsn_;
+                    log_record = insert_record;
+                    break;
+                }
+                case LogType::DELETE: {
+                    RmRecord temp_record;
+                    Rid temp_rid;
+                    std::string temp_table;
+                    DeleteLogRecord* delete_record = new DeleteLogRecord(INVALID_TXN_ID, temp_record, temp_rid, temp_table, INVALID_LSN);
+                    delete_record->deserialize(log_data + offset);
+                    lsn_mapping_[delete_record->log_tid_] = delete_record->lsn_;
+                    log_record = delete_record;
+                    break;
+                }
+                case LogType::UPDATE: {
+                    RmRecord temp_old, temp_new;
+                    Rid temp_rid;
+                    std::string temp_table;
+                    UpdateLogRecord* update_record = new UpdateLogRecord(INVALID_TXN_ID, temp_old, temp_new, temp_rid, temp_table, INVALID_LSN);
+                    update_record->deserialize(log_data + offset);
+                    lsn_mapping_[update_record->log_tid_] = update_record->lsn_;
+                    log_record = update_record;
+                    break;
+                }
+                case LogType::STATIC_CHECKPOINT: {
+                    StaticCheckpointLogRecord* checkpoint_record = new StaticCheckpointLogRecord();
+                    checkpoint_record->deserialize(log_data + offset);
+                    log_record = checkpoint_record;
+                    break;
+                }
+            }
+        }
+        
+        if (log_record) {
+            offset += log_record->log_tot_len_;
+            delete log_record;
+        } else {
+            uint32_t log_len = *reinterpret_cast<uint32_t*>(log_data + offset + OFFSET_LOG_TOT_LEN);
+            offset += log_len;
+        }
+    }
+    
+    delete[] log_data;
+}
+
+/**
+ * @description: 从指定LSN开始重做操作
+ */
+void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
+    // 读取日志文件
+    int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
+    if (log_file_size <= 0) {
+        printf("Log file does not exist or is empty, skipping redo phase.\n");
+        return;
+    }
+    
+    char* log_data = new char[log_file_size];
+    disk_manager_->read_log(log_data, log_file_size, 0);
+    
+    std::set<txn_id_t> committed_txns;
+    
+    // 第一遍扫描：找出所有已提交的事务
+    bool found_start = false;
+    int offset = 0;
+    while (offset < log_file_size) {
+        LogType log_type = *reinterpret_cast<LogType*>(log_data + offset + OFFSET_LOG_TYPE);
+        lsn_t current_lsn = *reinterpret_cast<lsn_t*>(log_data + offset + OFFSET_LSN);
+        
+        if (!found_start && current_lsn >= start_lsn) {
+            found_start = true;
+        }
+        
+        if (found_start && log_type == LogType::COMMIT) {
+            CommitLogRecord commit_record(INVALID_TXN_ID);
+            commit_record.deserialize(log_data + offset);
+            committed_txns.insert(commit_record.log_tid_);
+        }
+        
+        uint32_t log_len = *reinterpret_cast<uint32_t*>(log_data + offset + OFFSET_LOG_TOT_LEN);
+        offset += log_len;
+    }
+    
+    // 第二遍扫描：重做已提交事务的数据操作
+    found_start = false;
+    offset = 0;
+    while (offset < log_file_size) {
+        LogType log_type = *reinterpret_cast<LogType*>(log_data + offset + OFFSET_LOG_TYPE);
+        lsn_t current_lsn = *reinterpret_cast<lsn_t*>(log_data + offset + OFFSET_LSN);
+        txn_id_t txn_id = *reinterpret_cast<txn_id_t*>(log_data + offset + OFFSET_LOG_TID);
+        
+        if (!found_start && current_lsn >= start_lsn) {
+            found_start = true;
+        }
+        
+        if (found_start && committed_txns.count(txn_id) > 0) {
+            switch (log_type) {
+                case LogType::INSERT: {
+                    InsertLogRecord* insert_record = new InsertLogRecord();
+                    insert_record->deserialize(log_data + offset);
+                    redo_insert(insert_record);
+                    delete insert_record;
+                    break;
+                }
+                case LogType::DELETE: {
+                    RmRecord temp_record;
+                    Rid temp_rid;
+                    std::string temp_table;
+                    DeleteLogRecord* delete_record = new DeleteLogRecord(INVALID_TXN_ID, temp_record, temp_rid, temp_table, INVALID_LSN);
+                    delete_record->deserialize(log_data + offset);
+                    redo_delete(delete_record);
+                    delete delete_record;
+                    break;
+                }
+                case LogType::UPDATE: {
+                    RmRecord temp_old, temp_new;
+                    Rid temp_rid;
+                    std::string temp_table;
+                    UpdateLogRecord* update_record = new UpdateLogRecord(INVALID_TXN_ID, temp_old, temp_new, temp_rid, temp_table, INVALID_LSN);
+                    update_record->deserialize(log_data + offset);
+                    redo_update(update_record);
+                    delete update_record;
+                    break;
+                }
+                case LogType::BEGIN:
+                case LogType::COMMIT:
+                case LogType::ABORT:
+                case LogType::STATIC_CHECKPOINT:
+                    // 这些日志类型不需要重做操作
+                    break;
+            }
+        }
+        
+        uint32_t log_len = *reinterpret_cast<uint32_t*>(log_data + offset + OFFSET_LOG_TOT_LEN);
+        offset += log_len;
     }
     
     delete[] log_data;
@@ -331,8 +601,8 @@ void RecoveryManager::redo() {
     while (offset < log_file_size) {
         LogType log_type = *reinterpret_cast<LogType*>(log_data + offset + OFFSET_LOG_TYPE);
         
-        if (log_type == LogType::commit) {
-            CommitLogRecord commit_record(INVALID_TXN_ID, INVALID_LSN);
+        if (log_type == LogType::COMMIT) {
+            CommitLogRecord commit_record(INVALID_TXN_ID);
             commit_record.deserialize(log_data + offset);
             committed_txns.insert(commit_record.log_tid_);
         }
@@ -376,10 +646,10 @@ void RecoveryManager::redo() {
                     delete update_record;
                     break;
                 }
-                case LogType::begin:
-                case LogType::commit:
+                case LogType::BEGIN:
+                case LogType::COMMIT:
                 case LogType::ABORT:
-                case LogType::CHECKPOINT:
+                case LogType::STATIC_CHECKPOINT:
                     // 这些日志类型不需要重做操作
                     break;
             }
@@ -443,10 +713,10 @@ void RecoveryManager::undo() {
                     undo_records.push_back(update_record);
                     break;
                 }
-                case LogType::begin:
-                case LogType::commit:
+                case LogType::BEGIN:
+                case LogType::COMMIT:
                 case LogType::ABORT:
-                case LogType::CHECKPOINT:
+                case LogType::STATIC_CHECKPOINT:
                     // 这些日志类型不需要收集到撤销记录中
                     break;
             }
@@ -479,10 +749,10 @@ void RecoveryManager::undo() {
                 undo_update(update_record);
                 break;
             }
-            case LogType::begin:
-            case LogType::commit:
+            case LogType::BEGIN:
+            case LogType::COMMIT:
             case LogType::ABORT:
-            case LogType::CHECKPOINT:
+            case LogType::STATIC_CHECKPOINT:
                 // 这些日志类型不需要撤销操作
                 break;
         }
