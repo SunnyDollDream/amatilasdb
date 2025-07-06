@@ -370,3 +370,13 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<ColMet
     }
     drop_index(tab_name, col_names, context);
 }
+
+/**
+ * @description: 获取索引文件名
+ * @param {string&} tab_name 表名称
+ * @param {vector<ColMeta>&} cols 索引包含的字段元数据
+ * @return {string} 索引文件名
+ */
+std::string SmManager::get_ix_file_name(const std::string& tab_name, const std::vector<ColMeta>& cols) {
+    return ix_manager_->get_index_name(tab_name, cols);
+}

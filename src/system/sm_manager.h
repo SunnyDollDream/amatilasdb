@@ -50,7 +50,10 @@ class SmManager {
 
     RmManager* get_rm_manager() { return rm_manager_; }  
 
-    IxManager* get_ix_manager() { return ix_manager_; }  
+    IxManager* get_ix_manager() { return ix_manager_; }
+    
+    // 获取索引管理器（用于恢复）
+    IxManager* ix_manager() { return ix_manager_; }  
 
     bool is_dir(const std::string& db_name);
 
@@ -79,4 +82,7 @@ class SmManager {
     void drop_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context);
     
     void drop_index(const std::string& tab_name, const std::vector<ColMeta>& col_names, Context* context);
+    
+    // 获取索引文件名
+    std::string get_ix_file_name(const std::string& tab_name, const std::vector<ColMeta>& cols);
 };

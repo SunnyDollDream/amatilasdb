@@ -97,7 +97,12 @@ void RecoveryManager::analyze() {
       case LogType::STATIC_CHECKPOINT: {
         StaticCheckpointLogRecord checkpoint_record;
         checkpoint_record.deserialize(log_data.data() + offset);
+        // 静态检查点：清空所有恢复状态
+        active_txn_.clear();
+        lsn_mapping_.clear();
+        dirty_page_table_.clear();
         lsn_mapping_[checkpoint_record.lsn_] = checkpoint_record.log_tid_;
+        printf("Static checkpoint found at LSN %d, cleared recovery state\n", checkpoint_record.lsn_);
         break;
       }
       }
@@ -671,6 +676,387 @@ void RecoveryManager::undo() {
   } catch (const std::exception &e) {
     delete[] chunk_buffer;
     printf("Error during undo: %s\n", e.what());
+    throw;
+  }
+}
+
+/**
+ * @description: 基于静态检查点的故障恢复
+ */
+void RecoveryManager::recover_from_checkpoint() {
+  printf("Starting checkpoint-based recovery...\n");
+  
+  // 获取最后一个检查点的LSN
+  lsn_t checkpoint_lsn = get_last_checkpoint_lsn();
+  
+  if (checkpoint_lsn == INVALID_LSN) {
+    printf("No checkpoint found, performing full recovery...\n");
+    // 没有检查点，执行完整的恢复流程
+    analyze();
+    redo();
+    undo();
+  } else {
+    printf("Found checkpoint at LSN %d, starting recovery from checkpoint...\n", checkpoint_lsn);
+    // 从检查点开始恢复
+    analyze_from_lsn(checkpoint_lsn);
+    redo_from_lsn(checkpoint_lsn);
+    undo();
+  }
+  
+  // 恢复索引
+  redo_indexes();
+  
+  printf("Checkpoint-based recovery completed.\n");
+}
+
+/**
+ * @description: 获取最后一个检查点的LSN
+ * @return {lsn_t} 最后一个检查点的LSN，如果没有找到则返回INVALID_LSN
+ */
+lsn_t RecoveryManager::get_last_checkpoint_lsn() {
+  int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
+  if (log_file_size <= 0) {
+    return INVALID_LSN;
+  }
+
+  // 从后往前扫描日志文件，查找最后一个检查点
+  const int CHUNK_SIZE = 64 * 1024;
+  char *chunk_buffer = new char[CHUNK_SIZE];
+  std::vector<char> log_data;
+
+  try {
+    // 读取整个日志文件
+    uint32_t bytes_read = 0;
+    while (bytes_read < log_file_size) {
+      uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
+                                     log_file_size - bytes_read);
+      disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
+      log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
+      bytes_read += chunk_size;
+    }
+
+    delete[] chunk_buffer;
+
+    // 从后往前扫描查找最后一个检查点
+    lsn_t last_checkpoint_lsn = INVALID_LSN;
+    uint32_t offset = 0;
+    
+    while (offset < log_file_size) {
+      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset + OFFSET_LOG_TYPE);
+      
+      if (log_type == LogType::STATIC_CHECKPOINT) {
+        StaticCheckpointLogRecord checkpoint_record;
+        checkpoint_record.deserialize(log_data.data() + offset);
+        last_checkpoint_lsn = checkpoint_record.lsn_;
+        printf("Found checkpoint at LSN %d\n", last_checkpoint_lsn);
+      }
+      
+      uint32_t log_len = *reinterpret_cast<uint32_t *>(log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+      if (log_len == 0 || log_len > log_file_size) {
+        break;
+      }
+      offset += log_len;
+    }
+
+    return last_checkpoint_lsn;
+
+  } catch (const std::exception &e) {
+    delete[] chunk_buffer;
+    printf("Error finding checkpoint: %s\n", e.what());
+    return INVALID_LSN;
+  }
+}
+
+/**
+ * @description: 从指定LSN开始分析日志
+ * @param {lsn_t} start_lsn 开始分析的LSN
+ */
+void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
+  // 清空之前的状态
+  lsn_mapping_.clear();
+  active_txn_.clear();
+  committed_txns_.clear();
+
+  int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
+  if (log_file_size <= 0) {
+    printf("Log file does not exist or is empty, skipping analysis phase.\n");
+    return;
+  }
+
+  const int CHUNK_SIZE = 64 * 1024;
+  char *chunk_buffer = new char[CHUNK_SIZE];
+  std::vector<char> log_data;
+
+  try {
+    // 读取整个日志文件
+    uint32_t bytes_read = 0;
+    while (bytes_read < log_file_size) {
+      uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
+                                     log_file_size - bytes_read);
+      disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
+      log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
+      bytes_read += chunk_size;
+    }
+
+    delete[] chunk_buffer;
+
+    // 从指定LSN开始分析
+    uint32_t offset = 0;
+    bool found_start = false;
+    
+    while (offset < log_file_size) {
+      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset + OFFSET_LOG_TYPE);
+      lsn_t current_lsn = *reinterpret_cast<lsn_t *>(log_data.data() + offset + OFFSET_LSN);
+      
+      // 找到起始LSN后开始分析
+      if (!found_start && current_lsn >= start_lsn) {
+        found_start = true;
+      }
+      
+      if (found_start) {
+        switch (log_type) {
+        case LogType::BEGIN: {
+          BeginLogRecord begin_record(INVALID_TXN_ID);
+          begin_record.deserialize(log_data.data() + offset);
+          active_txn_.insert(begin_record.log_tid_);
+          lsn_mapping_[begin_record.lsn_] = begin_record.log_tid_;
+          break;
+        }
+        case LogType::COMMIT: {
+          CommitLogRecord commit_record(INVALID_TXN_ID);
+          commit_record.deserialize(log_data.data() + offset);
+          active_txn_.erase(commit_record.log_tid_);
+          committed_txns_.insert(commit_record.log_tid_);
+          lsn_mapping_[commit_record.lsn_] = commit_record.log_tid_;
+          break;
+        }
+        case LogType::ABORT: {
+          AbortLogRecord abort_record(INVALID_TXN_ID);
+          abort_record.deserialize(log_data.data() + offset);
+          active_txn_.erase(abort_record.log_tid_);
+          lsn_mapping_[abort_record.lsn_] = abort_record.log_tid_;
+          break;
+        }
+        case LogType::INSERT: {
+          InsertLogRecord insert_record;
+          insert_record.deserialize(log_data.data() + offset);
+          lsn_mapping_[insert_record.lsn_] = insert_record.log_tid_;
+          break;
+        }
+        case LogType::DELETE: {
+          DeleteLogRecord delete_record;
+          delete_record.deserialize(log_data.data() + offset);
+          lsn_mapping_[delete_record.lsn_] = delete_record.log_tid_;
+          break;
+        }
+        case LogType::UPDATE: {
+          UpdateLogRecord update_record;
+          update_record.deserialize(log_data.data() + offset);
+          lsn_mapping_[update_record.lsn_] = update_record.log_tid_;
+          break;
+        }
+        case LogType::STATIC_CHECKPOINT: {
+          StaticCheckpointLogRecord checkpoint_record;
+          checkpoint_record.deserialize(log_data.data() + offset);
+          // 静态检查点：清空所有恢复状态
+          active_txn_.clear();
+          lsn_mapping_.clear();
+          dirty_page_table_.clear();
+          lsn_mapping_[checkpoint_record.lsn_] = checkpoint_record.log_tid_;
+          printf("Static checkpoint found at LSN %d during checkpoint analysis\n", checkpoint_record.lsn_);
+          break;
+        }
+        }
+      }
+
+      uint32_t log_len = *reinterpret_cast<uint32_t *>(log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+      if (log_len == 0 || log_len > log_file_size) {
+        printf("Warning: Invalid log length %u at offset %d, stopping analysis\n", log_len, offset);
+        break;
+      }
+      offset += log_len;
+    }
+
+  } catch (const std::exception &e) {
+    delete[] chunk_buffer;
+    printf("Error during checkpoint analysis: %s\n", e.what());
+    throw;
+  }
+}
+
+/**
+ * @description: 从指定LSN开始重做操作
+ * @param {lsn_t} start_lsn 开始重做的LSN
+ */
+void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
+  int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
+  if (log_file_size <= 0) {
+    printf("Log file does not exist or is empty, skipping redo phase.\n");
+    return;
+  }
+
+  printf("Starting redo phase from LSN %d with log file size: %d bytes\n", start_lsn, log_file_size);
+
+  const int CHUNK_SIZE = 64 * 1024;
+  char *chunk_buffer = new char[CHUNK_SIZE];
+  std::vector<char> log_data;
+
+  try {
+    // 读取整个日志文件
+    uint32_t bytes_read = 0;
+    while (bytes_read < log_file_size) {
+      uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
+                                     log_file_size - bytes_read);
+      disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
+      log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
+      bytes_read += chunk_size;
+    }
+
+    delete[] chunk_buffer;
+
+    // 从指定LSN开始重做
+    uint32_t offset = 0;
+    bool found_start = false;
+    int redo_count = 0;
+    
+    while (offset < log_file_size) {
+      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset + OFFSET_LOG_TYPE);
+      lsn_t current_lsn = *reinterpret_cast<lsn_t *>(log_data.data() + offset + OFFSET_LSN);
+      txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset + OFFSET_LOG_TID);
+      
+      // 找到起始LSN后开始重做
+      if (!found_start && current_lsn >= start_lsn) {
+        found_start = true;
+      }
+      
+      if (found_start && committed_txns_.count(txn_id) > 0) {
+        printf("Processing log LSN=%d, type=%d, txn_id=%lu\n", current_lsn, (int)log_type, txn_id);
+        
+        switch (log_type) {
+        case LogType::INSERT: {
+          InsertLogRecord *insert_record = new InsertLogRecord();
+          insert_record->deserialize(log_data.data() + offset);
+          printf("  -> Redoing INSERT operation: table=%s, RID=(%d,%d)\n",
+                 insert_record->table_name_.c_str(),
+                 insert_record->rid_.page_no, insert_record->rid_.slot_no);
+          redo_insert(insert_record);
+          delete insert_record;
+          redo_count++;
+          break;
+        }
+        case LogType::DELETE: {
+          DeleteLogRecord *delete_record = new DeleteLogRecord();
+          delete_record->deserialize(log_data.data() + offset);
+          printf("  -> Redoing DELETE operation: table=%s, RID=(%d,%d)\n",
+                 delete_record->table_name_.c_str(),
+                 delete_record->rid_.page_no, delete_record->rid_.slot_no);
+          redo_delete(delete_record);
+          delete delete_record;
+          redo_count++;
+          break;
+        }
+        case LogType::UPDATE: {
+          UpdateLogRecord *update_record = new UpdateLogRecord();
+          update_record->deserialize(log_data.data() + offset);
+          printf("  -> Redoing UPDATE operation: table=%s, RID=(%d,%d)\n",
+                 update_record->table_name_.c_str(),
+                 update_record->rid_.page_no, update_record->rid_.slot_no);
+          redo_update(update_record);
+          delete update_record;
+          redo_count++;
+          break;
+        }
+        case LogType::BEGIN:
+        case LogType::COMMIT:
+        case LogType::ABORT:
+        case LogType::STATIC_CHECKPOINT:
+          printf("  -> Skipping log type %d (no redo needed)\n", (int)log_type);
+          break;
+        }
+      }
+
+      uint32_t log_len = *reinterpret_cast<uint32_t *>(log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+      if (log_len == 0 || log_len > log_file_size) {
+        printf("Warning: Invalid log length %u at offset %d, stopping redo\n", log_len, offset);
+        break;
+      }
+      offset += log_len;
+    }
+
+    printf("Redo phase from checkpoint completed. Redid %d operations\n", redo_count);
+
+  } catch (const std::exception &e) {
+    delete[] chunk_buffer;
+    printf("Error during checkpoint redo: %s\n", e.what());
+    throw;
+  }
+}
+
+/**
+ * @description: 重建所有表的索引
+ */
+void RecoveryManager::redo_indexes() {
+  printf("Starting index recovery...\n");
+  
+  try {
+    // 遍历所有表
+    for (auto &[table_name, fh] : sm_manager_->fhs_) {
+      if (!sm_manager_->db_.is_table(table_name)) {
+        continue;
+      }
+      
+      auto &table_meta = sm_manager_->db_.get_table(table_name);
+      printf("Recovering indexes for table: %s\n", table_name.c_str());
+      
+      // 遍历该表的所有索引
+      for (auto &index_meta : table_meta.indexes) {
+        std::string index_name = sm_manager_->ix_manager()->get_index_name(table_name, index_meta.cols);
+        printf("  Rebuilding index: %s\n", index_name.c_str());
+        
+        // 删除旧的索引文件
+        std::string index_file_name = sm_manager_->get_ix_file_name(table_name, index_meta.cols);
+        if (disk_manager_->is_file(index_file_name)) {
+          disk_manager_->destroy_file(index_file_name);
+        }
+        
+        // 创建新的索引文件
+        sm_manager_->ix_manager()->create_index(table_name, index_meta.cols);
+        
+        // 打开索引文件
+        auto ix_file_handle = sm_manager_->ix_manager()->open_index(table_name, index_meta.cols);
+        
+        // 扫描表中的所有记录，重建索引
+        for (RmScan rm_scan(fh.get()); !rm_scan.is_end(); rm_scan.next()) {
+          auto rec = fh->get_record(rm_scan.rid(), nullptr);
+          
+          // 构造索引键
+          char *key = new char[index_meta.col_tot_len];
+          int offset = 0;
+          for (auto &col : index_meta.cols) {
+            memcpy(key + offset, rec->data + col.offset, col.len);
+            offset += col.len;
+          }
+          
+          // 插入索引项
+          ix_file_handle->insert_entry(key, rm_scan.rid(), nullptr);
+          delete[] key;
+        }
+        
+        // 关闭索引文件
+        sm_manager_->ix_manager()->close_index(ix_file_handle.get());
+        
+        // 重新打开索引文件并加入到索引句柄映射中
+        std::string ix_name = sm_manager_->get_ix_file_name(table_name, index_meta.cols);
+        sm_manager_->ihs_[ix_name] = sm_manager_->ix_manager()->open_index(table_name, index_meta.cols);
+        
+        printf("  Index %s rebuilt successfully\n", index_name.c_str());
+      }
+    }
+    
+    printf("Index recovery completed successfully\n");
+    
+  } catch (const std::exception &e) {
+    printf("Error during index recovery: %s\n", e.what());
     throw;
   }
 }

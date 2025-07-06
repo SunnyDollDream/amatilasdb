@@ -13,8 +13,10 @@ See the Mulan PSL v2 for more details. */
 #include "log_manager.h"
 #include "storage/disk_manager.h"
 #include "system/sm_manager.h"
+#include "record/rm_scan.h"
 #include <set>
 #include <unordered_map>
+#include <map>
 
 class RedoLogsInPage {
 public:
@@ -65,6 +67,7 @@ private:
   std::unordered_map<txn_id_t, lsn_t> lsn_mapping_; // 事务ID到最后LSN的映射
   std::set<txn_id_t> active_txn_;                   // 活跃事务集合
   std::set<txn_id_t> committed_txns_;               // 已提交事务集合
+  std::map<PageId, lsn_t> dirty_page_table_;        // 脏页表
 
   // 基于静态检查点的恢复相关
   lsn_t checkpoint_start_lsn_ = INVALID_LSN; // 检查点开始的LSN
@@ -74,4 +77,7 @@ private:
 
   // 从指定LSN开始重做操作
   void redo_from_lsn(lsn_t start_lsn);
+  
+  // 重建所有表的索引
+  void redo_indexes();
 };
