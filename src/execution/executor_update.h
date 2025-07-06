@@ -122,11 +122,7 @@ public:
             }
             // 更新记录（仅保留基础数据写入）
             fh_->update_record(rid, rec->data, context_);
-
-
-
         }
-
         return nullptr;
     }
 

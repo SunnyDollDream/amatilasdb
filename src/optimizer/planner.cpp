@@ -28,26 +28,17 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
     if(curr_conds.empty()) return false;
     index_col_names.clear();
 
-    // 获取表的所有索引
     TabMeta& tab = sm_manager_->db_.get_table(tab_name);
-
-    // 创建一个映射，存储每个列名在条件中的位置
     std::map<std::string, Condition> col_cond_map;
 
-    // 收集所有与表相关的条件
     for(auto& cond: curr_conds) {
-        // 跳过不等于条件，因为它们不能用于索引查询
         if(cond.op == OP_NE) continue;
 
-        // 确保条件的左侧是表的列
         if(cond.lhs_col.tab_name == tab_name && cond.is_rhs_val) {
             col_cond_map[cond.lhs_col.col_name] = cond;
         }
-            // 如果条件的右侧是表的列，交换左右两边
         else if(cond.is_rhs_val == false && cond.rhs_col.tab_name == tab_name) {
-            // 交换左右两边
             std::swap(cond.lhs_col, cond.rhs_col);
-            // 调整操作符
             std::map<CompOp, CompOp> swap_op = {
                     {OP_EQ, OP_EQ}, {OP_NE, OP_NE}, {OP_LT, OP_GT}, {OP_GT, OP_LT}, {OP_LE, OP_GE}, {OP_GE, OP_LE},
             };
@@ -56,40 +47,30 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
         }
     }
 
-    // 检查每个索引，看是否可以使用
     for(auto& index: tab.indexes) {
-        // 检查索引的前缀是否匹配
         bool can_use_index = false;
         std::vector<std::string> matched_cols;
 
-        // 按照索引中列的顺序检查
         for(size_t i = 0; i < index.cols.size(); i++) {
             std::string col_name = index.cols[i].name;
 
-            // 如果找到了这个列的条件
             if(col_cond_map.find(col_name) != col_cond_map.end()) {
                 matched_cols.push_back(col_name);
-                // 如果是等值条件，可以继续检查下一列
                 if(col_cond_map[col_name].op != OP_EQ) {
-                    // 非等值条件，不能继续使用后面的索引列
                     can_use_index = true;
                     break;
                 }
             } else {
-                // 如果没有找到第一个列的条件，不能使用这个索引
                 if(i == 0) break;
-                // 如果中间某列没有条件，不能继续使用后面的索引列
                 can_use_index = true;
                 break;
             }
 
-            // 如果所有列都匹配了条件
             if(i == index.cols.size() - 1) {
                 can_use_index = true;
             }
         }
 
-        // 如果可以使用这个索引
         if(can_use_index && !matched_cols.empty()) {
             for (const auto& index_col:index.cols){
                 index_col_names.push_back(index_col.name);

@@ -265,6 +265,7 @@ void SmManager::drop_table(const std::string &tab_name, Context *context) {
 // show index
 void SmManager::show_indexes(const std::string &tab_name, Context *context){
     auto &tab = db_.get_table(tab_name);
+
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
     RecordPrinter printer(1);
@@ -272,10 +273,10 @@ void SmManager::show_indexes(const std::string &tab_name, Context *context){
     printer.print_record({"index"}, context);
     printer.print_separator(context);
     for (auto &index : tab.indexes) {
-        std::string tmp = "| " + tab_name + " | unique | (";
-        for (size_t i = 0; i < index.cols.size(); i++) {
-            if (i) tmp += "," ;
-            tmp += index.cols[i].name;
+        // for output.txt content
+        std::string tmp = "| " + tab_name + " | unique | (" + index.cols[0].name;
+        for (size_t i = 1; i < index.cols.size(); i++) {
+            tmp += "," + index.cols[i].name;
         }
         tmp += ") |\n";
         outfile << tmp;
@@ -295,12 +296,12 @@ void SmManager::create_index(const std::string& tab_name, const std::vector<std:
     TabMeta& tab_meta = db_.get_table(tab_name);
     if (context != nullptr) context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
     if(tab_meta.is_index(col_names)){
-        throw IndexExistsError(tab_name,col_names);
+        throw IndexExistsError(tab_name, col_names);
     }
     std::vector<ColMeta> index_cols;
     for (const std::string& col_name:col_names)
         index_cols.emplace_back(*tab_meta.get_col(col_name));
-    ix_manager_->create_index(tab_name,index_cols);
+    ix_manager_->create_index(tab_name, index_cols);
     std::unique_ptr<IxIndexHandle> index = ix_manager_->open_index(tab_name, index_cols);
     int col_tot_len = 0;
     for (const ColMeta& index_col:index_cols){
@@ -317,7 +318,7 @@ void SmManager::create_index(const std::string& tab_name, const std::vector<std:
             memcpy(key + offset,row->data + index_col.offset,index_col.len);
             offset += index_col.len;
         }
-        try{
+        try {
             index->insert_entry(key,rows.rid(),context == nullptr? nullptr:context->txn_);
         }catch (RMDBError& e) {
             ix_manager_->close_index(index.get());
@@ -337,9 +338,6 @@ void SmManager::create_index(const std::string& tab_name, const std::vector<std:
  * @param {Context*} context
  */
 void SmManager::drop_index(const std::string& tab_name, const std::vector<std::string>& col_names, Context* context) {
-    if (context != nullptr){
-        context->lock_mgr_->lock_shared_on_table(context == nullptr ? nullptr : context->txn_, fhs_[tab_name]->GetFd());
-    }
     if (!ix_manager_->exists(tab_name, col_names)) {
         throw IndexNotFoundError(tab_name, col_names);
     }
@@ -348,7 +346,7 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<std::s
     //清除缓存
     for (int i = 0;i < index->get_pages_num();i++){
         PageId page_id = {index->get_fd(),i};
-        buffer_pool_manager_->unpin_page(page_id, true);
+        while(buffer_pool_manager_->unpin_page(page_id, true));
         buffer_pool_manager_->delete_page(page_id);
     }
     ix_manager_->close_index(index);
@@ -370,5 +368,5 @@ void SmManager::drop_index(const std::string& tab_name, const std::vector<ColMet
     for (const ColMeta& col:cols) {
         col_names.push_back(col.name);
     }
-    drop_index(tab_name,col_names,context);
+    drop_index(tab_name, col_names, context);
 }
