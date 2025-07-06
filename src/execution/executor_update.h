@@ -81,10 +81,6 @@ public:
                 }
             }
             new_rec = *rec;
-            // 唯一索引预检查
-            for(auto & index : tab_.indexes) {
-                auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-
             // 如果有事务，将原始记录保存到write_set中并记录日志
             if (context_->txn_ != nullptr) {
                 WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
@@ -99,6 +95,9 @@ public:
                 }
             }
 
+            // 唯一索引预检查
+            for(auto & index : tab_.indexes) {
+                auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
                 char* old_key = new char[index.col_tot_len];
                 char* new_key = new char[index.col_tot_len];
                 int offset = 0;
@@ -113,6 +112,8 @@ public:
                     if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),new_key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
                         throw RMDBError("insert key not unique! --UpdateExecutor::Next()");
                 }
+                delete[] old_key;
+                delete[] new_key;
             }
             for(auto &index: tab_.indexes) {
                 auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
