@@ -163,5 +163,5 @@ public:
 class PageNotExistError : public RMDBError {
 public:
     PageNotExistError(const std::string &table_name, int page_no)
-            : RMDBError("Page " + std::to_string(page_no) + " in table " + table_name + "not exits") {}
+        : RMDBError("Page " + std::to_string(page_no) + " in table " + table_name + " does not exist") {}
 };

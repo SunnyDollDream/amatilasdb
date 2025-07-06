@@ -50,7 +50,19 @@ public:
                 auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);
                 context_->txn_->append_write_record(write_record);
             }
-            
+
+            //删除对应索引
+            for (auto index : tab_.indexes){
+                auto ix_handler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
+                char key[index.col_tot_len];
+                int offset = 0;
+                for (int i =0;i < index.col_num;i++ ){
+                    memcpy(key + offset,fh_->get_record(rid,context_)->data + index.cols[i].offset, index.cols[i].len);
+                    offset = offset + index.cols[i].len;
+                }
+                ix_handler->delete_entry(key,context_->txn_);
+            }
+
             // 删除表中记录
             fh_->delete_record(rid, context_);
         }

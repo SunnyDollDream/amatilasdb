@@ -50,6 +50,8 @@ inline int ix_compare(const char* a, const char* b, const std::vector<ColType>& 
 class IxNodeHandle {
     friend class IxIndexHandle;
     friend class IxScan;
+    friend class InsertExecutor;
+    friend class UpdateExecutor;
 
    private:
     const IxFileHdr *file_hdr;      // 节点所在文件的头部信息
@@ -204,6 +206,13 @@ class IxIndexHandle {
     Iid leaf_end() const;
 
     Iid leaf_begin() const;
+
+    int get_pages_num(){
+        return file_hdr_->num_pages_;
+    }
+    int get_fd(){
+        return fd_;
+    }
 
    private:
     // 辅助函数
