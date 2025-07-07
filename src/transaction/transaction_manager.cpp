@@ -38,6 +38,7 @@ Transaction *TransactionManager::begin(Transaction *txn,
         // 2
         txn = new Transaction(next_txn_id_);
         next_txn_id_++;
+
     } else {
         // 如果重用现有事务，需要清空write_set
         txn->get_write_set()->clear();
