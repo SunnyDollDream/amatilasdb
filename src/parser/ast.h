@@ -216,14 +216,11 @@ namespace ast {
         std::shared_ptr<Value> val;
 
         //2t增量更新add
-        bool isAdd = false;
+        bool isAdd;
 
 
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
                 col_name(std::move(col_name_)), val(std::move(val_)) {}
-       // 新增构造函数支持isAdd参数
-        SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_) :
-            col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_) {}
     };
 
     struct BinaryExpr : public TreeNode {
