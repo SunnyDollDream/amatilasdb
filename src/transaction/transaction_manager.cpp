@@ -49,6 +49,7 @@ Transaction *TransactionManager::begin(Transaction *txn,
  
     // MVCC: 设置读时间戳为最后提交时间戳（快照隔离）
     txn->set_start_ts(last_commit_ts_.load());
+    txn->set_read_ts(last_commit_ts_.load());
 
     // MVCC: 将事务添加到水印管理中
     watermark_.AddTxn(txn->get_start_ts());
@@ -314,6 +315,31 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
         log_manager->flush_log_to_disk();
     }
 
+    // MVCC: 清理版本链中的进行中标记
+    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+        for (auto& write_record : *txn->get_write_set()) {
+            auto version_link = GetVersionLink(write_record->GetRid(), write_record->GetTableName());
+            if (version_link.has_value() && version_link->in_progress_) {
+                // 回滚到前一个版本
+                if (version_link->prev_.IsValid()) {
+                    auto prev_undo_log = GetUndoLogOptional(version_link->prev_);
+                    if (prev_undo_log.has_value()) {
+                        VersionUndoLink prev_version_link;
+                        prev_version_link.prev_ = prev_undo_log->prev_version_;
+                        prev_version_link.in_progress_ = false;
+                        UpdateVersionLink(write_record->GetRid(), prev_version_link, write_record->GetTableName());
+                    } else {
+                        // 没有前一个版本，删除版本链
+                        UpdateVersionLink(write_record->GetRid(), std::nullopt, write_record->GetTableName());
+                    }
+                } else {
+                    // 没有前一个版本，删除版本链
+                    UpdateVersionLink(write_record->GetRid(), std::nullopt, write_record->GetTableName());
+                }
+            }
+        }
+    }
+
     // 5 更新事务状态
     txn->set_state(TransactionState::ABORTED);
 
@@ -538,7 +564,7 @@ void TransactionManager::CreateUpdateUndoLog(Rid rid, const std::string &table_n
     UndoLog undo_log;
     undo_log.is_deleted_ = false;
     undo_log.ts_ = 0;  // 初始时间戳为0，提交时更新
-    undo_log.tuple_.push_back(Value());  // 简化处理，实际应该保存完整记录
+    undo_log.tuple_test_ = new RmRecord(old_record);  // 保存完整的旧记录
     if (current_version_link.has_value()) {
         undo_log.prev_version_ = current_version_link->prev_;
     }
@@ -564,7 +590,7 @@ void TransactionManager::CreateDeleteUndoLog(Rid rid, const std::string &table_n
     UndoLog undo_log;
     undo_log.is_deleted_ = true;
     undo_log.ts_ = 0;  // 初始时间戳为0，提交时更新
-    undo_log.tuple_.push_back(Value());  // 简化处理，实际应该保存完整记录
+    undo_log.tuple_test_ = new RmRecord(old_record);  // 保存完整的被删除记录
     if (current_version_link.has_value()) {
         undo_log.prev_version_ = current_version_link->prev_;
     }

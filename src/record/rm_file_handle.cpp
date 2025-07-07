@@ -31,7 +31,7 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     char* slot_data = page_handle.get_slot(rid.slot_no);
     auto record = std::make_unique<RmRecord>(file_hdr_.record_size, slot_data);
     
-    // MVCC版本选择逻辑
+    // MVCC版本选择逻辑-------
     if (context != nullptr && context->txn_mgr_ != nullptr && 
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
         
@@ -58,78 +58,59 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
         
         if (version_link.has_value()) {
             // 遍历版本链寻找可见版本
-            auto current_link = version_link.value();
+            UndoLink current_undo_link = version_link->prev_;
             
-            while (true) {
-                // 检查当前版本是否可见
-                if (current_link.in_progress_) {
-                    // 版本正在进行中，检查是否属于当前事务
-                    if (current_link.prev_.prev_txn_ == context->txn_->get_transaction_id()) {
-                        // 属于当前事务，可见
-                        break;
-                    } else {
-                        // 属于其他未提交事务，不可见，继续查找前一版本
-                        auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(current_link.prev_);
-                        if (!undo_log_opt.has_value()) {
-                            break; // 没有更早版本
-                        }
-                        
-                        auto undo_log = undo_log_opt.value();
-                        if (undo_log.is_deleted_) {
-                            // 记录被删除，不可见
-                            buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-                            throw RecordNotFoundError(rid.page_no, rid.slot_no);
-                        }
-                        
-                        // 使用UndoLog重构历史版本（简化处理）
-                        // record = std::make_unique<RmRecord>(file_hdr_.record_size, undo_log.tuple_.data);
-                        
-                        // 继续查找前一版本
-                        if (!undo_log.prev_version_.IsValid()) {
-                            break;
-                        }
-                        
-                        auto prev_version_link = context->txn_mgr_->GetVersionLink(rid, table_name);
-                        if (!prev_version_link.has_value()) {
-                            break;
-                        }
-                        current_link = prev_version_link.value();
+            while (current_undo_link.IsValid()) {
+                auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(current_undo_link);
+                if (!undo_log_opt.has_value()) {
+                    break; // 没有找到对应的UndoLog
+                }
+                
+                auto undo_log = undo_log_opt.value();
+                
+                // 检查版本是否可见
+                if (current_undo_link.prev_txn_ == context->txn_->get_transaction_id()) {
+                    // 属于当前事务，可见
+                    if (undo_log.is_deleted_) {
+                        // 记录被当前事务删除，不可见
+                        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                        throw RecordNotFoundError(rid.page_no, rid.slot_no);
                     }
+                    // 使用当前记录（已经是最新版本）
+                    break;
                 } else {
-                    // 版本已提交，检查提交时间戳
-                    auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(current_link.prev_);
-                    if (!undo_log_opt.has_value()) {
-                        break; // 使用当前版本
-                    }
-                    
-                    auto undo_log = undo_log_opt.value();
-                    if (undo_log.ts_ <= context->txn_->get_read_ts()) {
-                        // 提交时间戳小于等于读时间戳，可见
+                    // 检查事务状态和时间戳
+                    auto txn = context->txn_mgr_->get_transaction(current_undo_link.prev_txn_);
+                    if (txn != nullptr && txn->get_state() == TransactionState::DEFAULT) {
+                        // 事务还在进行中，不可见，继续查找前一版本
+                        current_undo_link = undo_log.prev_version_;
+                        continue;
+                    } else if (undo_log.ts_ <= context->txn_->get_read_ts()) {
+                        // 已提交且时间戳可见
                         if (undo_log.is_deleted_) {
                             // 记录被删除，不可见
                             buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
                             throw RecordNotFoundError(rid.page_no, rid.slot_no);
                         }
-                        // 使用UndoLog重构历史版本（简化处理）
-                        // record = std::make_unique<RmRecord>(file_hdr_.record_size, undo_log.tuple_.data);
+                        // 找到可见版本，使用UndoLog重构记录
+                        if (undo_log.tuple_test_ != nullptr) {
+                            record = std::make_unique<RmRecord>(undo_log.tuple_test_->size, undo_log.tuple_test_->data);
+                        }
                         break;
                     } else {
-                        // 提交时间戳大于读时间戳，不可见，继续查找前一版本
-                        if (!undo_log.prev_version_.IsValid()) {
-                            break;
-                        }
-                        
-                        auto prev_version_link = context->txn_mgr_->GetVersionLink(rid, table_name);
-                        if (!prev_version_link.has_value()) {
-                            break;
-                        }
-                        current_link = prev_version_link.value();
+                        // 时间戳不可见，继续查找前一版本
+                        current_undo_link = undo_log.prev_version_;
+                        continue;
                     }
                 }
             }
         }
     }
+    // MVCC版本选择逻辑-------
     
+    
+
+
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
 
     return record;

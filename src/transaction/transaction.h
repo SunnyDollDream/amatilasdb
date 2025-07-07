@@ -46,7 +46,7 @@ struct UndoLog {
   std::vector<bool> modified_fields_;
   /* 修改后的字段 */
   std::vector<Value> tuple_;
-  RmRecord* tuple_test_;
+  RmRecord* tuple_test_{nullptr};
   /* 此撤销日志的时间戳 */
   timestamp_t ts_{INVALID_TS};
   /* 撤销日志的前一个版本 */
@@ -66,7 +66,15 @@ class Transaction {
         thread_id_ = std::this_thread::get_id();
     }
 
-    ~Transaction() = default;
+    ~Transaction() {
+        // 释放UndoLog中的tuple_test_内存
+        for (auto& undo_log : undo_logs_) {
+            if (undo_log.tuple_test_ != nullptr) {
+                delete undo_log.tuple_test_;
+                undo_log.tuple_test_ = nullptr;
+            }
+        }
+    }
 
     inline txn_id_t get_transaction_id() { return txn_id_; }
 
@@ -97,7 +105,8 @@ class Transaction {
 
     inline std::shared_ptr<std::unordered_set<LockDataId>> get_lock_set() { return lock_set_; }
 
-    inline timestamp_t get_read_ts() const { return read_ts_; }
+    inline timestamp_t get_read_ts() const { return read_ts_.load(); }
+    inline void set_read_ts(timestamp_t read_ts) { read_ts_.store(read_ts); }
     inline timestamp_t get_commit_ts() const { return commit_ts_; }
     inline void set_commit_ts(timestamp_t commit_ts) { commit_ts_ = commit_ts; }
 
