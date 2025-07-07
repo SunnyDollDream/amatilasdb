@@ -18,6 +18,7 @@ void RecoveryManager::analyze() {
   // 清空之前的状态
   lsn_mapping_.clear();
   active_txn_.clear();
+  committed_txns_.clear();
 
   // 读取日志文件
   int log_file_size = disk_manager_->get_file_size(LOG_FILE_NAME);
@@ -401,13 +402,11 @@ void RecoveryManager::redo() {
 
     delete[] chunk_buffer;
 
-    std::set<txn_id_t> committed_txns;
-
-    // 第一遍扫描：找出所有已提交的事务
+    // 第一遍扫描：找出所有已提交的事务（使用analyze阶段收集的信息）
     printf("=== First scan: Finding committed transactions ===\n");
     uint32_t offset = 0;
     int log_record_count = 0;
-    while (offset < log_file_size) {
+    while (offset < log_data.size()) {
       LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
                                                       OFFSET_LOG_TYPE);
       lsn_t lsn =
@@ -425,12 +424,12 @@ void RecoveryManager::redo() {
       if (log_type == LogType::COMMIT) {
         CommitLogRecord commit_record(INVALID_TXN_ID);
         commit_record.deserialize(log_data.data() + offset);
-        committed_txns.insert(commit_record.log_tid_);
+        // committed_txns_已经在analyze阶段收集，这里只是验证
         printf("  -> Found committed transaction: %lu\n",
                commit_record.log_tid_);
       }
 
-      if (log_len == 0 || log_len > log_file_size) {
+      if (log_len == 0 || log_len > log_data.size()) {
         printf("Warning: Invalid log length %u at offset %d, stopping redo\n",
                log_len, offset);
         break;
@@ -438,8 +437,8 @@ void RecoveryManager::redo() {
       offset += log_len;
     }
 
-    printf("Found %zu committed transactions: ", committed_txns.size());
-    for (const auto &txn : committed_txns) {
+    printf("Found %zu committed transactions: ", committed_txns_.size());
+    for (const auto &txn : committed_txns_) {
       printf("%lu ", txn);
     }
     printf("\n");
@@ -447,10 +446,10 @@ void RecoveryManager::redo() {
     // 第二遍扫描：重做已提交事务的数据操作
     printf("\n=== Second scan: Redoing operations of committed transactions "
            "===\n");
-    offset = 0;
+    offset = 0;  // 重置offset开始第二遍扫描
     int redo_count = 0;
     log_record_count = 0;
-    while (offset < log_file_size) {
+    while (offset < log_data.size()) {  // 使用log_data.size()而不是log_file_size
       LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
                                                       OFFSET_LOG_TYPE);
       txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
@@ -462,7 +461,7 @@ void RecoveryManager::redo() {
       printf("Checking log record #%d: type=%d, txn_id=%lu, LSN=%u\n",
              log_record_count, (int)log_type, txn_id, lsn);
 
-      if (committed_txns.count(txn_id) > 0) {
+      if (committed_txns_.count(txn_id) > 0) {
         printf("  -> Transaction %lu is committed, needs redo\n", txn_id);
         switch (log_type) {
         case LogType::INSERT: {
@@ -478,11 +477,7 @@ void RecoveryManager::redo() {
           break;
         }
         case LogType::DELETE: {
-          RmRecord temp_record;
-          Rid temp_rid;
-          std::string temp_table;
-          DeleteLogRecord *delete_record = new DeleteLogRecord(
-              INVALID_TXN_ID, temp_record, temp_rid, temp_table, INVALID_LSN);
+          DeleteLogRecord *delete_record = new DeleteLogRecord();
           delete_record->deserialize(log_data.data() + offset);
           printf("  -> Redoing DELETE operation: table=%s, RID=(%d,%d)\n",
                  delete_record->table_name_.c_str(),
@@ -518,7 +513,7 @@ void RecoveryManager::redo() {
 
       uint32_t log_len = *reinterpret_cast<uint32_t *>(
           log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-      if (log_len == 0 || log_len > log_file_size) {
+      if (log_len == 0 || log_len > log_data.size()) {
         printf("Warning: Invalid log length %u at offset %d, stopping redo\n",
                log_len, offset);
         break;
@@ -553,6 +548,13 @@ void RecoveryManager::undo() {
 
   printf("Starting undo phase with %zu active transactions\n",
          active_txn_.size());
+  
+  // 打印活跃事务ID
+  printf("Active transaction IDs: ");
+  for (const auto& txn_id : active_txn_) {
+    printf("%d ", txn_id);
+  }
+  printf("\n");
 
   if (active_txn_.empty()) {
     printf("No active transactions to undo\n");
@@ -588,8 +590,24 @@ void RecoveryManager::undo() {
                                                       OFFSET_LOG_TYPE);
       txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
                                                       OFFSET_LOG_TID);
+      
+      // 打印所有日志记录的信息
+      printf("Log record: txn_id=%d, log_type=%d (%s)\n", txn_id, static_cast<int>(log_type),
+             log_type == LogType::UPDATE ? "UPDATE" : 
+             log_type == LogType::INSERT ? "INSERT" : 
+             log_type == LogType::DELETE ? "DELETE" : 
+             log_type == LogType::BEGIN ? "BEGIN" : 
+             log_type == LogType::COMMIT ? "COMMIT" : 
+             log_type == LogType::ABORT ? "ABORT" : "UNKNOWN");
 
       if (active_txn_.count(txn_id) > 0) {
+        printf("Found operation for active txn %d, log_type=%d (%s)\n", txn_id, static_cast<int>(log_type), 
+               log_type == LogType::UPDATE ? "UPDATE" : 
+               log_type == LogType::INSERT ? "INSERT" : 
+               log_type == LogType::DELETE ? "DELETE" : 
+               log_type == LogType::BEGIN ? "BEGIN" : 
+               log_type == LogType::COMMIT ? "COMMIT" : 
+               log_type == LogType::ABORT ? "ABORT" : "UNKNOWN");
         switch (log_type) {
         case LogType::INSERT: {
           InsertLogRecord *insert_record = new InsertLogRecord();

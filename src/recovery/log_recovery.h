@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 #include "storage/disk_manager.h"
 #include "system/sm_manager.h"
 #include "record/rm_scan.h"
+#include "transaction/transaction_manager.h"
 #include <set>
 #include <unordered_map>
 #include <map>
@@ -29,11 +30,12 @@ class RecoveryManager {
 public:
   RecoveryManager(DiskManager *disk_manager,
                   BufferPoolManager *buffer_pool_manager, SmManager *sm_manager,
-                  LogManager *log_manager) {
+                  LogManager *log_manager, TransactionManager *transaction_manager) {
     disk_manager_ = disk_manager;
     buffer_pool_manager_ = buffer_pool_manager;
     sm_manager_ = sm_manager;
     log_manager_ = log_manager;
+    transaction_manager_ = transaction_manager;
   }
 
   void analyze();
@@ -63,6 +65,7 @@ private:
   BufferPoolManager *buffer_pool_manager_; // 对页面进行读写
   SmManager *sm_manager_;                  // 访问数据库元数据
   LogManager *log_manager_;                // 日志管理器
+  TransactionManager *transaction_manager_; // 事务管理器
 
   std::unordered_map<txn_id_t, lsn_t> lsn_mapping_; // 事务ID到最后LSN的映射
   std::set<txn_id_t> active_txn_;                   // 活跃事务集合
