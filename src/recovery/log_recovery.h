@@ -30,12 +30,10 @@ class RecoveryManager {
 public:
   RecoveryManager(DiskManager *disk_manager,
                   BufferPoolManager *buffer_pool_manager, SmManager *sm_manager,
-                  LogManager *log_manager, TransactionManager *transaction_manager) {
-    disk_manager_ = disk_manager;
-    buffer_pool_manager_ = buffer_pool_manager;
-    sm_manager_ = sm_manager;
-    log_manager_ = log_manager;
-    transaction_manager_ = transaction_manager;
+                  LogManager *log_manager, TransactionManager *transaction_manager) 
+    : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), 
+      sm_manager_(sm_manager), log_manager_(log_manager), 
+      transaction_manager_(transaction_manager), transaction_(666) {
   }
 
   void analyze();
@@ -75,6 +73,7 @@ private:
   // 基于静态检查点的恢复相关
   lsn_t checkpoint_start_lsn_ = INVALID_LSN; // 检查点开始的LSN
   bool is_need_redo_indexes_ = false;        // 是否需要重建索引的标志
+  Transaction transaction_;                  // 用于索引重建的事务对象
 
   // 从指定LSN开始分析日志
   void analyze_from_lsn(lsn_t start_lsn);

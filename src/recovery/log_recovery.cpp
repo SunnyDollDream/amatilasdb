@@ -1026,15 +1026,14 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
  */
 void RecoveryManager::redo_indexes() {
     std::vector<std::string> col_names;
-    auto *context = new Context(nullptr, nullptr, nullptr);
+    auto *context = new Context(nullptr, nullptr, &transaction_);
     for (auto &[table_name, _]: sm_manager_->fhs_) {
         auto &table_meta = sm_manager_->db_.get_table(table_name);
         for (auto &index_meta: table_meta.indexes) {
             for (auto &col: index_meta.cols) {
                 col_names.emplace_back(col.name);
             }
-            std::string index_name = sm_manager_->ix_manager()->get_index_name(table_name, index_meta.cols);
-            sm_manager_->redo_index(table_name, table_meta, col_names, index_name, context);
+            sm_manager_->redo_index(table_name, table_meta, col_names, index_meta.tab_name, context);
             col_names.clear();
         }
     }
