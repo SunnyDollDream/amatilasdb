@@ -462,6 +462,15 @@ setClause:
     {
         $$ = std::make_shared<SetClause>($1, $3);
     }
+    |
+ colName '=' colName '+' value
+    {
+        if ($1 != $3) {
+            yyerror(&@1, "Column names must match in addition assignment");
+            YYERROR;
+        }
+        $$ = std::make_shared<SetClause>($1, $5, true);
+    }
     ;
 
 selector:
