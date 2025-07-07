@@ -74,6 +74,7 @@ private:
 
   // 基于静态检查点的恢复相关
   lsn_t checkpoint_start_lsn_ = INVALID_LSN; // 检查点开始的LSN
+  bool is_need_redo_indexes_ = false;        // 是否需要重建索引的标志
 
   // 从指定LSN开始分析日志
   void analyze_from_lsn(lsn_t start_lsn);

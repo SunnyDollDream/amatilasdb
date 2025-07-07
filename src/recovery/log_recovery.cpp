@@ -161,6 +161,7 @@ void RecoveryManager::redo_insert(InsertLogRecord *log_record) {
     if (!record_exists) {
       file_handle->insert_record(log_record->rid_,
                                  log_record->insert_value_.data);
+      is_need_redo_indexes_ = true;  // 设置索引重建标志
       printf(
           "    INSERT operation executed successfully: table=%s, RID=(%d,%d)\n",
           log_record->table_name_.c_str(), log_record->rid_.page_no,
@@ -203,6 +204,7 @@ void RecoveryManager::redo_delete(DeleteLogRecord *log_record) {
 
     if (record_exists) {
       file_handle->delete_record(log_record->rid_, nullptr);
+      is_need_redo_indexes_ = true;  // 设置索引重建标志
       printf(
           "    DELETE operation executed successfully: table=%s, RID=(%d,%d)\n",
           log_record->table_name_.c_str(), log_record->rid_.page_no,
@@ -246,6 +248,7 @@ void RecoveryManager::redo_update(UpdateLogRecord *log_record) {
     if (record_exists) {
       file_handle->update_record(log_record->rid_, log_record->new_value_.data,
                                  nullptr);
+      is_need_redo_indexes_ = true;  // 设置索引重建标志
       printf(
           "    UPDATE operation executed successfully: table=%s, RID=(%d,%d)\n",
           log_record->table_name_.c_str(), log_record->rid_.page_no,
@@ -283,6 +286,7 @@ void RecoveryManager::undo_insert(InsertLogRecord *log_record) {
     // 检查记录是否存在
     if (file_handle->is_record(log_record->rid_)) {
       file_handle->delete_record(log_record->rid_, nullptr);
+      is_need_redo_indexes_ = true;  // 设置索引重建标志
       printf("Undo insert: table=%s, rid=(%d,%d)\n", log_record->table_name_.c_str(),
              log_record->rid_.page_no, log_record->rid_.slot_no);
     }
@@ -317,6 +321,7 @@ void RecoveryManager::undo_delete(DeleteLogRecord *log_record) {
     if (!file_handle->is_record(log_record->rid_)) {
       file_handle->insert_record(log_record->rid_,
                                  log_record->delete_value_.data);
+      is_need_redo_indexes_ = true;  // 设置索引重建标志
       printf("Undo delete: table=%s, rid=(%d,%d)\n",
              log_record->table_name_.c_str(), log_record->rid_.page_no,
              log_record->rid_.slot_no);
@@ -352,6 +357,7 @@ void RecoveryManager::undo_update(UpdateLogRecord *log_record) {
     if (file_handle->is_record(log_record->rid_)) {
       file_handle->update_record(log_record->rid_, log_record->old_value_.data,
                                  nullptr);
+      is_need_redo_indexes_ = true;  // 设置索引重建标志
       printf("Undo update: table=%s, rid=(%d,%d)\n",
              log_record->table_name_.c_str(), log_record->rid_.page_no,
              log_record->rid_.slot_no);
@@ -721,8 +727,13 @@ void RecoveryManager::recover_from_checkpoint() {
     undo();
   }
   
-  // 恢复索引
-  redo_indexes();
+  // 只在需要时恢复索引
+  if (is_need_redo_indexes_) {
+    printf("Data modifications detected, rebuilding indexes...\n");
+    redo_indexes();
+  } else {
+    printf("No data modifications detected, skipping index rebuild.\n");
+  }
   
   printf("Checkpoint-based recovery completed.\n");
 }
@@ -1014,67 +1025,18 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
  * @description: 重建所有表的索引
  */
 void RecoveryManager::redo_indexes() {
-  printf("Starting index recovery...\n");
-  
-  try {
-    // 遍历所有表
-    for (auto &[table_name, fh] : sm_manager_->fhs_) {
-      if (!sm_manager_->db_.is_table(table_name)) {
-        continue;
-      }
-      
-      auto &table_meta = sm_manager_->db_.get_table(table_name);
-      printf("Recovering indexes for table: %s\n", table_name.c_str());
-      
-      // 遍历该表的所有索引
-      for (auto &index_meta : table_meta.indexes) {
-        std::string index_name = sm_manager_->ix_manager()->get_index_name(table_name, index_meta.cols);
-        printf("  Rebuilding index: %s\n", index_name.c_str());
-        
-        // 删除旧的索引文件
-        std::string index_file_name = sm_manager_->get_ix_file_name(table_name, index_meta.cols);
-        if (disk_manager_->is_file(index_file_name)) {
-          disk_manager_->destroy_file(index_file_name);
+    std::vector<std::string> col_names;
+    auto *context = new Context(nullptr, nullptr, nullptr);
+    for (auto &[table_name, _]: sm_manager_->fhs_) {
+        auto &table_meta = sm_manager_->db_.get_table(table_name);
+        for (auto &index_meta: table_meta.indexes) {
+            for (auto &col: index_meta.cols) {
+                col_names.emplace_back(col.name);
+            }
+            std::string index_name = sm_manager_->ix_manager()->get_index_name(table_name, index_meta.cols);
+            sm_manager_->redo_index(table_name, table_meta, col_names, index_name, context);
+            col_names.clear();
         }
-        
-        // 创建新的索引文件
-        sm_manager_->ix_manager()->create_index(table_name, index_meta.cols);
-        
-        // 打开索引文件
-        auto ix_file_handle = sm_manager_->ix_manager()->open_index(table_name, index_meta.cols);
-        
-        // 扫描表中的所有记录，重建索引
-        for (RmScan rm_scan(fh.get()); !rm_scan.is_end(); rm_scan.next()) {
-          auto rec = fh->get_record(rm_scan.rid(), nullptr);
-          
-          // 构造索引键
-          char *key = new char[index_meta.col_tot_len];
-          int offset = 0;
-          for (auto &col : index_meta.cols) {
-            memcpy(key + offset, rec->data + col.offset, col.len);
-            offset += col.len;
-          }
-          
-          // 插入索引项
-          ix_file_handle->insert_entry(key, rm_scan.rid(), nullptr);
-          delete[] key;
-        }
-        
-        // 关闭索引文件
-        sm_manager_->ix_manager()->close_index(ix_file_handle.get());
-        
-        // 重新打开索引文件并加入到索引句柄映射中
-        std::string ix_name = sm_manager_->get_ix_file_name(table_name, index_meta.cols);
-        sm_manager_->ihs_[ix_name] = sm_manager_->ix_manager()->open_index(table_name, index_meta.cols);
-        
-        printf("  Index %s rebuilt successfully\n", index_name.c_str());
-      }
     }
-    
-    printf("Index recovery completed successfully\n");
-    
-  } catch (const std::exception &e) {
-    printf("Error during index recovery: %s\n", e.what());
-    throw;
-  }
+    delete context;
 }

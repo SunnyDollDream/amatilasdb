@@ -247,3 +247,18 @@ void BufferPoolManager::flush_all_pages(int fd) {
         }
     }
 }
+
+void BufferPoolManager::flush_all_dirty_pages() {
+    std::scoped_lock lock{latch_};
+
+    for (size_t i = 0; i < pool_size_; ++i) {
+        Page* page = &pages_[i];
+        const PageId pid = page->get_page_id();
+
+        // 刷新所有有效的脏页
+        if (pid.page_no != INVALID_PAGE_ID && page->is_dirty_) {
+            disk_manager_->write_page(pid.fd, pid.page_no, page->get_data(), PAGE_SIZE);
+            page->is_dirty_ = false;
+        }
+    }
+}

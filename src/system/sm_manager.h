@@ -85,4 +85,8 @@ class SmManager {
     
     // 获取索引文件名
     std::string get_ix_file_name(const std::string& tab_name, const std::vector<ColMeta>& cols);
+    
+    // 用于故障恢复时重建索引
+    void redo_index(const std::string& tab_name, const TabMeta& table_meta, 
+                    const std::vector<std::string>& col_names, const std::string& index_name, Context* context);
 };
