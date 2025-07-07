@@ -82,6 +82,13 @@ class InsertExecutor : public AbstractExecutor {
             auto write_record = new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_);
             context_->txn_->append_write_record(write_record);
             
+            // MVCC: 创建INSERT的UndoLog并更新版本链
+            if (sm_manager_->get_txn_mgr()->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+                sm_manager_->get_txn_mgr()->CreateInsertUndoLog(rid_, tab_name_, context_->txn_);
+            }
+            // MVCC: 创建INSERT的UndoLog并更新版本链
+
+            
             // 记录INSERT日志
             if (context_->log_mgr_ != nullptr) {
                 std::cout << "[DEBUG] Creating INSERT log for table: " << tab_name_ << std::endl;

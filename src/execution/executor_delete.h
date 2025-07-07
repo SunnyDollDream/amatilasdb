@@ -45,11 +45,32 @@ public:
     {
         for (auto &rid : rids_)
         {
+
+
+            // MVCC: 检查写写冲突
+            if (context_->txn_ != nullptr && sm_manager_->get_txn_mgr()->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+                if (sm_manager_->get_txn_mgr()->CheckWriteWriteConflict(rid, tab_name_, context_->txn_)) {
+                    throw TransactionAbortException(context_->txn_->get_txn_id(), AbortReason::ATTEMPTED_WRITE_WRITE_CONFLICT);
+                }
+            }
+             // MVCC: 检查写写冲突
+
+
             // 在删除之前获取原始记录以支持回滚
             if (context_->txn_ != nullptr) {
                 auto original_record = fh_->get_record(rid, context_);
                 auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);
                 context_->txn_->append_write_record(write_record);
+                
+
+                
+                // MVCC: 创建DELETE的UndoLog并更新版本链
+                if (sm_manager_->get_txn_mgr()->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+                    sm_manager_->get_txn_mgr()->CreateDeleteUndoLog(rid, tab_name_, *original_record, context_->txn_);
+                }
+                 // MVCC: 创建DELETE的UndoLog并更新版本链
+
+
                 
                 // 记录DELETE日志
                 if (context_->log_mgr_ != nullptr) {

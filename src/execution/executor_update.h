@@ -59,6 +59,17 @@ public:
         RmRecord old_rec;
         RmRecord new_rec;
         for (auto &rid: rids_) {
+
+
+            // MVCC: 检查写写冲突
+            if (context_->txn_ != nullptr && sm_manager_->get_txn_mgr()->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+                if (sm_manager_->get_txn_mgr()->CheckWriteWriteConflict(rid, tab_name_, context_->txn_)) {
+                    throw TransactionAbortException(context_->txn_->get_txn_id(), AbortReason::ATTEMPTED_WRITE_WRITE_CONFLICT);
+                }
+            }
+            // MVCC: 检查写写冲突
+
+
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
 
@@ -85,7 +96,15 @@ public:
             if (context_->txn_ != nullptr) {
                 WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
                 context_->txn_->append_write_record(write_record);
+                
+                // MVCC: 创建UPDATE的UndoLog并更新版本链
+                if (sm_manager_->get_txn_mgr()->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+                    sm_manager_->get_txn_mgr()->CreateUpdateUndoLog(rid, tab_name_, *original_rec, context_->txn_);
+                }
+                  // MVCC: 创建UPDATE的UndoLog并更新版本链
 
+
+                  
                 // 记录UPDATE日志
                 if (context_->log_mgr_ != nullptr) {
                     RmRecord new_record(rec->size, rec->data);

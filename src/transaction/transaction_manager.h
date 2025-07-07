@@ -153,6 +153,37 @@ public:
   /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
   void GarbageCollection();
 
+  /** @brief 检查写写冲突。在更新或删除操作前调用。
+   * @param rid 要检查的记录位置
+   * @param table_name 表名
+   * @param txn 当前事务
+   * @return true 如果存在冲突，false 否则
+   */
+  bool CheckWriteWriteConflict(Rid rid, const std::string &table_name, Transaction *txn);
+
+  /** @brief 为INSERT操作创建UndoLog并更新版本链
+   * @param rid 记录位置
+   * @param table_name 表名
+   * @param txn 当前事务
+   */
+  void CreateInsertUndoLog(Rid rid, const std::string &table_name, Transaction *txn);
+
+  /** @brief 为UPDATE操作创建UndoLog并更新版本链
+   * @param rid 记录位置
+   * @param table_name 表名
+   * @param old_record 原始记录
+   * @param txn 当前事务
+   */
+  void CreateUpdateUndoLog(Rid rid, const std::string &table_name, const RmRecord &old_record, Transaction *txn);
+
+  /** @brief 为DELETE操作创建UndoLog并更新版本链
+   * @param rid 记录位置
+   * @param table_name 表名
+   * @param old_record 原始记录
+   * @param txn 当前事务
+   */
+  void CreateDeleteUndoLog(Rid rid, const std::string &table_name, const RmRecord &old_record, Transaction *txn);
+
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
     std::optional<VersionUndoLink> version_link_;
