@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include <memory>
 #include <string>
 #include <vector>
+#include <map>
 
 #include "parser/parser.h"
 #include "system/sm.h"
@@ -30,6 +31,8 @@ class Query{
     std::vector<TabCol> cols;
     // 表名
     std::vector<std::string> tables;
+    // 表别名映射
+    std::map<std::string, std::string> table_aliases;
     // update 的set 值
     std::vector<SetClause> set_clauses;
     //insert 的values值
