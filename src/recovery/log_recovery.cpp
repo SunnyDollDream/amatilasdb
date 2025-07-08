@@ -1270,6 +1270,12 @@ void RecoveryManager::undo_drop_index(DropIndexLogRecord *log_record) {
       index_cols.emplace_back(*col_iter);
     }
     
+    // 将索引信息添加回表的元数据中
+    IndexMeta index_meta;
+    index_meta.tab_name = log_record->table_name_;
+    index_meta.cols = index_cols;
+    const_cast<TabMeta&>(table_meta).indexes.emplace_back(index_meta);
+    
     auto *context = new Context(nullptr, nullptr, &transaction_);
     std::string index_name = sm_manager_->get_ix_manager()->get_index_name(log_record->table_name_, log_record->col_names_);
     sm_manager_->redo_index(log_record->table_name_, table_meta, log_record->col_names_, index_name, context);
