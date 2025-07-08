@@ -16,6 +16,9 @@ See the Mulan PSL v2 for more details. */
 int main() {
     std::vector<std::string> sqls = {
         "select id,MAX(score) as max_score from grade group by id having COUNT(*) > 3;",
+        "select * from t1 join t2 on t1.id = t2.id;",
+        "select * from t1 join t2 on 1 = 1;",
+        "select * from students s join classes c on s.class_id = c.class_id where s.score > 80 and c.teacher = 'smith';",
     };
     for (auto &sql : sqls) {
         std::cout << sql << std::endl;

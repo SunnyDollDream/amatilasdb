@@ -79,6 +79,8 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "INDEX" { return INDEX; }
 "AND" { return AND; }
 "JOIN" {return JOIN;}
+"SEMI" { return SEMI; }
+"ON" { return ON; }
 "EXIT" { return EXIT; }
 "HELP" { return HELP; }
 "ORDER" { return ORDER; }
@@ -97,6 +99,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
+"EXPLAIN" { return EXPLAIN; }
 "TRUE" { 
     yylval->sv_bool = true;
     return VALUE_BOOL; 

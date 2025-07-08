@@ -20,9 +20,22 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
     if (auto x = std::dynamic_pointer_cast<ast::SelectStmt>(parse)) {
         // 处理表名
         query->tables = std::move(x->tabs);
+        // 处理表别名
+        query->table_aliases = std::move(x->table_aliases);
         /** TODO: 检查表是否存在 */
 
         check_table_exist(query->tables);
+
+        // 检查是否有SEMI JOIN
+        bool has_semi_join = false;
+        std::string left_table_name;
+        for (const auto& join_expr : x->jointree) {
+            if (join_expr->type == SEMI_JOIN) {
+                has_semi_join = true;
+                left_table_name = join_expr->left;
+                break;
+            }
+        }
 
         // 处理target list，再target list中添加上表名，例如 a.id
         for (auto &sv_sel_col: x->cols) {
@@ -32,7 +45,13 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         }
 
         std::vector<ColMeta> all_cols;
-        get_all_cols(query->tables, all_cols);
+        if (has_semi_join) {
+            // 对于Semi Join，只获取左表的列
+            get_all_cols({left_table_name}, all_cols);
+        } else {
+            get_all_cols(query->tables, all_cols);
+        }
+        
         if (query->cols.empty()) {
             // select all columns
             for (auto &col: all_cols) {
@@ -46,6 +65,12 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                 auto &ast_col = x->cols[i];
                 // 跳过COUNT(*)的列检查
                 if (!(ast_col->isAgg && ast_col->aggType == ast::AggFuncType::COUNT_ALL)) {
+                    if (has_semi_join) {
+                        // 对于Semi Join，验证列只能来自左表
+                        if (!sel_col.tab_name.empty() && sel_col.tab_name != left_table_name) {
+                            throw RMDBError("Semi Join can only select columns from left table: " + left_table_name);
+                        }
+                    }
                     sel_col = check_column(all_cols, sel_col); // 列元数据校验
                 }
             }
@@ -207,13 +232,20 @@ void Analyze::get_all_cols(const std::vector<std::string> &tab_names, std::vecto
 void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds) {
     conds.clear();
     for (auto &expr: sv_conds) {
+        // 尝试将 lhs 转换为 Col 类型
+        auto lhs_col = std::dynamic_pointer_cast<ast::Col>(expr->lhs);
+        if (!lhs_col) {
+            // 如果 lhs 不是 Col 类型，跳过此条件
+            continue;
+        }
+        
         // 检查WHERE子句中是否使用了聚合函数
-        if (expr->lhs->isAgg) {
+        if (lhs_col->isAgg) {
             throw RMDBError("Aggregate functions are not allowed in WHERE clause");
         }
         
         Condition cond;
-        cond.lhs_col = {.tab_name = expr->lhs->tab_name, .col_name = expr->lhs->col_name};
+        cond.lhs_col = {.tab_name = lhs_col->tab_name, .col_name = lhs_col->col_name};
         cond.op = convert_sv_comp_op(expr->op);
         if (auto rhs_val = std::dynamic_pointer_cast<ast::Value>(expr->rhs)) {
             cond.is_rhs_val = true;
