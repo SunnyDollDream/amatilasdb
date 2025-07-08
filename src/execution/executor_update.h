@@ -88,10 +88,14 @@ public:
 
                 // 记录UPDATE日志
                 if (context_->log_mgr_ != nullptr) {
+                    printf("[DEBUG] Creating UPDATE log for table: %s\n", tab_name_.c_str());
                     RmRecord new_record(rec->size, rec->data);
                     UpdateLogRecord update_log(context_->txn_->get_transaction_id(), *original_rec, new_record, rid, tab_name_, context_->txn_->get_prev_lsn());
+                    printf("[DEBUG] Created UpdateLogRecord\n");
                     lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
+                    printf("[DEBUG] Added UPDATE log to buffer, LSN: %d\n", lsn);
                     context_->txn_->set_prev_lsn(lsn);
+                    printf("[DEBUG] Set prev_lsn for transaction\n");
                 }
             }
 

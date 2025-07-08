@@ -39,9 +39,9 @@ auto lock_manager = std::make_unique<LockManager>();
 auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get());
 auto planner = std::make_unique<Planner>(sm_manager.get());
 auto optimizer = std::make_unique<Optimizer>(sm_manager.get(), planner.get());
-auto ql_manager = std::make_unique<QlManager>(sm_manager.get(), txn_manager.get(), nullptr);
+auto ql_manager = std::make_unique<QlManager>(sm_manager.get(), txn_manager.get(), nullptr, buffer_pool_manager.get());
 auto log_manager = std::make_unique<LogManager>(disk_manager.get());
-auto recovery = std::make_unique<RecoveryManager>(disk_manager.get(), buffer_pool_manager.get(), sm_manager.get(), log_manager.get());
+auto recovery = std::make_unique<RecoveryManager>(disk_manager.get(), buffer_pool_manager.get(), sm_manager.get(), log_manager.get(), txn_manager.get());
 auto portal = std::make_unique<Portal>(sm_manager.get());
 auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
@@ -218,6 +218,16 @@ void *client_handler(void *sock_fd)
 
     // Clear
     std::cout << "Terminating current client_connection..." << std::endl;
+    
+    // 如果有未提交的事务，需要回滚
+    if (txn_id != INVALID_TXN_ID) {
+        Transaction* txn = txn_manager->get_transaction(txn_id);
+        if (txn != nullptr && txn->get_state() == TransactionState::GROWING) {
+            std::cout << "Rolling back uncommitted transaction " << txn_id << " on client disconnect" << std::endl;
+            txn_manager->abort(txn, log_manager.get());
+        }
+    }
+    
     close(fd);          // close a file descriptor.
     pthread_exit(NULL); // terminate calling thread!
 }
@@ -335,10 +345,8 @@ int main(int argc, char **argv)
         // Open database
         sm_manager->open_db(db_name);
 
-        // recovery database
-        recovery->analyze();
-        recovery->redo();
-        recovery->undo();
+        // recovery database using checkpoint-based recovery
+        recovery->recover_from_checkpoint();
 
         // 开启服务端，开始接受客户端连接
         start_server();

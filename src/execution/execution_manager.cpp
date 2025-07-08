@@ -137,8 +137,22 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             }
             case T_CreateCheckpoint:
             {
-                // 创建检查点
+                // 创建静态检查点
+                // 1. 停止接收新事务（通过提交当前事务实现）
+                if (context->txn_->get_state() == TransactionState::GROWING) {
+                    txn_mgr_->commit(context->txn_, context->log_mgr_);
+                }
+                
+                // 2. 将日志缓冲区内容写到日志文件中
+                context->log_mgr_->flush_log_to_disk();
+                
+                // 3. 创建检查点记录
                 lsn_t checkpoint_lsn = context->log_mgr_->create_checkpoint();
+                
+                // 4. 将数据库缓冲区中的所有脏页刷新到磁盘
+                if (buffer_pool_manager_) {
+                    buffer_pool_manager_->flush_all_dirty_pages();
+                }
                 
                 // 向客户端发送成功响应
                 std::string success_msg = "Static checkpoint created successfully.\n";
@@ -188,7 +202,7 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
     outfile << "|";
-    for(int i = 0; i < captions.size(); ++i) {
+    for(size_t i = 0; i < captions.size(); ++i) {
         outfile << " " << captions[i] << " |";
     }
     outfile << "\n";
@@ -216,7 +230,7 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         rec_printer.print_record(columns, context);
         // print record into file
         outfile << "|";
-        for(int i = 0; i < columns.size(); ++i) {
+        for(size_t i = 0; i < columns.size(); ++i) {
             outfile << " " << columns[i] << " |";
         }
         outfile << "\n";

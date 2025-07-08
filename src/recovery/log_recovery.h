@@ -13,8 +13,11 @@ See the Mulan PSL v2 for more details. */
 #include "log_manager.h"
 #include "storage/disk_manager.h"
 #include "system/sm_manager.h"
+#include "record/rm_scan.h"
+#include "transaction/transaction_manager.h"
 #include <set>
 #include <unordered_map>
+#include <map>
 
 class RedoLogsInPage {
 public:
@@ -27,11 +30,10 @@ class RecoveryManager {
 public:
   RecoveryManager(DiskManager *disk_manager,
                   BufferPoolManager *buffer_pool_manager, SmManager *sm_manager,
-                  LogManager *log_manager) {
-    disk_manager_ = disk_manager;
-    buffer_pool_manager_ = buffer_pool_manager;
-    sm_manager_ = sm_manager;
-    log_manager_ = log_manager;
+                  LogManager *log_manager, TransactionManager *transaction_manager) 
+    : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), 
+      sm_manager_(sm_manager), log_manager_(log_manager), 
+      transaction_manager_(transaction_manager), transaction_(666) {
   }
 
   void analyze();
@@ -61,17 +63,24 @@ private:
   BufferPoolManager *buffer_pool_manager_; // 对页面进行读写
   SmManager *sm_manager_;                  // 访问数据库元数据
   LogManager *log_manager_;                // 日志管理器
+  TransactionManager *transaction_manager_; // 事务管理器
 
   std::unordered_map<txn_id_t, lsn_t> lsn_mapping_; // 事务ID到最后LSN的映射
   std::set<txn_id_t> active_txn_;                   // 活跃事务集合
   std::set<txn_id_t> committed_txns_;               // 已提交事务集合
+  std::map<PageId, lsn_t> dirty_page_table_;        // 脏页表
 
   // 基于静态检查点的恢复相关
   lsn_t checkpoint_start_lsn_ = INVALID_LSN; // 检查点开始的LSN
+  bool is_need_redo_indexes_ = false;        // 是否需要重建索引的标志
+  Transaction transaction_;                  // 用于索引重建的事务对象
 
   // 从指定LSN开始分析日志
   void analyze_from_lsn(lsn_t start_lsn);
 
   // 从指定LSN开始重做操作
   void redo_from_lsn(lsn_t start_lsn);
+  
+  // 重建所有表的索引
+  void redo_indexes();
 };
