@@ -24,11 +24,13 @@ enum LogType : int {
   BEGIN,
   COMMIT,
   ABORT,
-  STATIC_CHECKPOINT
+  STATIC_CHECKPOINT,
+  CREATE_INDEX,
+  DROP_INDEX
 };
 static std::string LogTypeStr[] = {
     "UPDATE", "INSERT", "DELETE",           "BEGIN",
-    "COMMIT", "ABORT",  "STATIC_CHECKPOINT"};
+    "COMMIT", "ABORT",  "STATIC_CHECKPOINT", "CREATE_INDEX", "DROP_INDEX"};
 
 class LogRecord {
 public:
@@ -435,6 +437,198 @@ public:
     std::cout << "log type in son_function: " << LogTypeStr[log_type_] << "\n";
     LogRecord::format_print();
   }
+};
+
+/**
+ * 创建索引操作的日志记录
+ */
+class CreateIndexLogRecord : public LogRecord {
+public:
+  CreateIndexLogRecord() {
+    log_type_ = LogType::CREATE_INDEX;
+    lsn_ = INVALID_LSN;
+    log_tot_len_ = LOG_HEADER_SIZE;
+    log_tid_ = INVALID_TXN_ID;
+    prev_lsn_ = INVALID_LSN;
+  }
+
+  CreateIndexLogRecord(txn_id_t txn_id, const std::string &table_name,
+                       const std::vector<std::string> &col_names, lsn_t prev_lsn) {
+    log_type_ = LogType::CREATE_INDEX;
+    lsn_ = INVALID_LSN;
+    log_tid_ = txn_id;
+    prev_lsn_ = prev_lsn;
+    table_name_ = table_name;
+    col_names_ = col_names;
+
+    // 计算日志总长度
+    log_tot_len_ = LOG_HEADER_SIZE + sizeof(int) + table_name_.size() + sizeof(int);
+    for (const auto &col_name : col_names_) {
+      log_tot_len_ += sizeof(int) + col_name.size();
+    }
+  }
+
+  void serialize(char *dest) const override {
+    LogRecord::serialize(dest);
+    
+    int offset = LOG_HEADER_SIZE;
+    
+    // 序列化表名
+    int table_name_size = table_name_.size();
+    memcpy(dest + offset, &table_name_size, sizeof(int));
+    offset += sizeof(int);
+    memcpy(dest + offset, table_name_.c_str(), table_name_size);
+    offset += table_name_size;
+    
+    // 序列化列名数量
+    int col_count = col_names_.size();
+    memcpy(dest + offset, &col_count, sizeof(int));
+    offset += sizeof(int);
+    
+    // 序列化每个列名
+    for (const auto &col_name : col_names_) {
+      int col_name_size = col_name.size();
+      memcpy(dest + offset, &col_name_size, sizeof(int));
+      offset += sizeof(int);
+      memcpy(dest + offset, col_name.c_str(), col_name_size);
+      offset += col_name_size;
+    }
+  }
+
+  void deserialize(const char *src) override {
+    LogRecord::deserialize(src);
+    
+    int offset = LOG_HEADER_SIZE;
+    
+    // 反序列化表名
+    int table_name_size = *reinterpret_cast<const int *>(src + offset);
+    offset += sizeof(int);
+    table_name_ = std::string(src + offset, table_name_size);
+    offset += table_name_size;
+    
+    // 反序列化列名数量
+    int col_count = *reinterpret_cast<const int *>(src + offset);
+    offset += sizeof(int);
+    
+    // 反序列化每个列名
+    col_names_.clear();
+    for (int i = 0; i < col_count; i++) {
+      int col_name_size = *reinterpret_cast<const int *>(src + offset);
+      offset += sizeof(int);
+      std::string col_name(src + offset, col_name_size);
+      col_names_.push_back(col_name);
+      offset += col_name_size;
+    }
+  }
+
+  void format_print() override {
+    printf("create index record: [%ld, %d, %d, %s, cols: ", log_tid_, lsn_, prev_lsn_, table_name_.c_str());
+    for (size_t i = 0; i < col_names_.size(); i++) {
+      printf("%s", col_names_[i].c_str());
+      if (i < col_names_.size() - 1) printf(", ");
+    }
+    printf("]\n");
+  }
+
+public:
+  std::string table_name_;
+  std::vector<std::string> col_names_;
+};
+
+/**
+ * 删除索引操作的日志记录
+ */
+class DropIndexLogRecord : public LogRecord {
+public:
+  DropIndexLogRecord() {
+    log_type_ = LogType::DROP_INDEX;
+    lsn_ = INVALID_LSN;
+    log_tot_len_ = LOG_HEADER_SIZE;
+    log_tid_ = INVALID_TXN_ID;
+    prev_lsn_ = INVALID_LSN;
+  }
+
+  DropIndexLogRecord(txn_id_t txn_id, const std::string &table_name,
+                     const std::vector<std::string> &col_names, lsn_t prev_lsn) {
+    log_type_ = LogType::DROP_INDEX;
+    lsn_ = INVALID_LSN;
+    log_tid_ = txn_id;
+    prev_lsn_ = prev_lsn;
+    table_name_ = table_name;
+    col_names_ = col_names;
+
+    // 计算日志总长度
+    log_tot_len_ = LOG_HEADER_SIZE + sizeof(int) + table_name_.size() + sizeof(int);
+    for (const auto &col_name : col_names_) {
+      log_tot_len_ += sizeof(int) + col_name.size();
+    }
+  }
+
+  void serialize(char *dest) const override {
+    LogRecord::serialize(dest);
+    
+    int offset = LOG_HEADER_SIZE;
+    
+    // 序列化表名
+    int table_name_size = table_name_.size();
+    memcpy(dest + offset, &table_name_size, sizeof(int));
+    offset += sizeof(int);
+    memcpy(dest + offset, table_name_.c_str(), table_name_size);
+    offset += table_name_size;
+    
+    // 序列化列名数量
+    int col_count = col_names_.size();
+    memcpy(dest + offset, &col_count, sizeof(int));
+    offset += sizeof(int);
+    
+    // 序列化每个列名
+    for (const auto &col_name : col_names_) {
+      int col_name_size = col_name.size();
+      memcpy(dest + offset, &col_name_size, sizeof(int));
+      offset += sizeof(int);
+      memcpy(dest + offset, col_name.c_str(), col_name_size);
+      offset += col_name_size;
+    }
+  }
+
+  void deserialize(const char *src) override {
+    LogRecord::deserialize(src);
+    
+    int offset = LOG_HEADER_SIZE;
+    
+    // 反序列化表名
+    int table_name_size = *reinterpret_cast<const int *>(src + offset);
+    offset += sizeof(int);
+    table_name_ = std::string(src + offset, table_name_size);
+    offset += table_name_size;
+    
+    // 反序列化列名数量
+    int col_count = *reinterpret_cast<const int *>(src + offset);
+    offset += sizeof(int);
+    
+    // 反序列化每个列名
+    col_names_.clear();
+    for (int i = 0; i < col_count; i++) {
+      int col_name_size = *reinterpret_cast<const int *>(src + offset);
+      offset += sizeof(int);
+      std::string col_name(src + offset, col_name_size);
+      col_names_.push_back(col_name);
+      offset += col_name_size;
+    }
+  }
+
+  void format_print() override {
+    printf("drop index record: [%ld, %d, %d, %s, cols: ", log_tid_, lsn_, prev_lsn_, table_name_.c_str());
+    for (size_t i = 0; i < col_names_.size(); i++) {
+      printf("%s", col_names_[i].c_str());
+      if (i < col_names_.size() - 1) printf(", ");
+    }
+    printf("]\n");
+  }
+
+public:
+  std::string table_name_;
+  std::vector<std::string> col_names_;
 };
 
 /* 日志管理器，负责把日志写入日志缓冲区，以及把日志缓冲区中的内容写入磁盘中 */

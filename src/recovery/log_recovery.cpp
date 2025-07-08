@@ -107,6 +107,18 @@ void RecoveryManager::analyze() {
                checkpoint_record.lsn_);
         break;
       }
+      case LogType::CREATE_INDEX: {
+        CreateIndexLogRecord create_index_record;
+        create_index_record.deserialize(log_data.data() + offset);
+        lsn_mapping_[create_index_record.lsn_] = create_index_record.log_tid_;
+        break;
+      }
+      case LogType::DROP_INDEX: {
+        DropIndexLogRecord drop_index_record;
+        drop_index_record.deserialize(log_data.data() + offset);
+        lsn_mapping_[drop_index_record.lsn_] = drop_index_record.log_tid_;
+        break;
+      }
       }
 
       uint32_t log_len = *reinterpret_cast<uint32_t *>(
@@ -508,6 +520,41 @@ void RecoveryManager::redo() {
           printf("  -> UPDATE redo completed\n");
           break;
         }
+        case LogType::CREATE_INDEX: {
+           CreateIndexLogRecord *create_index_record = new CreateIndexLogRecord();
+           create_index_record->deserialize(log_data.data() + offset);
+           std::string col_names_str = "";
+           for (size_t i = 0; i < create_index_record->col_names_.size(); ++i) {
+             if (i > 0) col_names_str += ",";
+             col_names_str += create_index_record->col_names_[i];
+           }
+           printf("  -> Redoing CREATE_INDEX operation: table=%s, columns=%s\n",
+                  create_index_record->table_name_.c_str(),
+                  col_names_str.c_str());
+           // CREATE_INDEX在redo时需要重新创建索引
+           is_need_redo_indexes_ = true;
+           delete create_index_record;
+           redo_count++;
+           printf("  -> CREATE_INDEX redo completed\n");
+           break;
+         }
+         case LogType::DROP_INDEX: {
+           DropIndexLogRecord *drop_index_record = new DropIndexLogRecord();
+           drop_index_record->deserialize(log_data.data() + offset);
+           std::string col_names_str = "";
+           for (size_t i = 0; i < drop_index_record->col_names_.size(); ++i) {
+             if (i > 0) col_names_str += ",";
+             col_names_str += drop_index_record->col_names_[i];
+           }
+           printf("  -> Redoing DROP_INDEX operation: table=%s, columns=%s\n",
+                  drop_index_record->table_name_.c_str(),
+                  col_names_str.c_str());
+           // DROP_INDEX在redo时不需要特殊处理，因为索引会在最后统一重建
+           delete drop_index_record;
+           redo_count++;
+           printf("  -> DROP_INDEX redo completed\n");
+           break;
+         }
         case LogType::BEGIN:
         case LogType::COMMIT:
         case LogType::ABORT:
@@ -639,6 +686,18 @@ void RecoveryManager::undo() {
           undo_records.push_back(update_record);
           break;
         }
+        case LogType::CREATE_INDEX: {
+          CreateIndexLogRecord *create_index_record = new CreateIndexLogRecord();
+          create_index_record->deserialize(log_data.data() + offset);
+          undo_records.push_back(create_index_record);
+          break;
+        }
+        case LogType::DROP_INDEX: {
+          DropIndexLogRecord *drop_index_record = new DropIndexLogRecord();
+          drop_index_record->deserialize(log_data.data() + offset);
+          undo_records.push_back(drop_index_record);
+          break;
+        }
         case LogType::BEGIN:
         case LogType::COMMIT:
         case LogType::ABORT:
@@ -684,6 +743,18 @@ void RecoveryManager::undo() {
       case LogType::UPDATE: {
         UpdateLogRecord *update_record = static_cast<UpdateLogRecord *>(record);
         undo_update(update_record);
+        undo_count++;
+        break;
+      }
+      case LogType::CREATE_INDEX: {
+        CreateIndexLogRecord *create_index_record = static_cast<CreateIndexLogRecord *>(record);
+        undo_create_index(create_index_record);
+        undo_count++;
+        break;
+      }
+      case LogType::DROP_INDEX: {
+        DropIndexLogRecord *drop_index_record = static_cast<DropIndexLogRecord *>(record);
+        undo_drop_index(drop_index_record);
         undo_count++;
         break;
       }
@@ -895,6 +966,18 @@ void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
           lsn_mapping_[update_record.lsn_] = update_record.log_tid_;
           break;
         }
+        case LogType::CREATE_INDEX: {
+          CreateIndexLogRecord create_index_record;
+          create_index_record.deserialize(log_data.data() + offset);
+          lsn_mapping_[create_index_record.lsn_] = create_index_record.log_tid_;
+          break;
+        }
+        case LogType::DROP_INDEX: {
+          DropIndexLogRecord drop_index_record;
+          drop_index_record.deserialize(log_data.data() + offset);
+          lsn_mapping_[drop_index_record.lsn_] = drop_index_record.log_tid_;
+          break;
+        }
         case LogType::STATIC_CHECKPOINT: {
           StaticCheckpointLogRecord checkpoint_record;
           checkpoint_record.deserialize(log_data.data() + offset);
@@ -1016,6 +1099,41 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
           redo_count++;
           break;
         }
+        case LogType::CREATE_INDEX: {
+          CreateIndexLogRecord *create_index_record = new CreateIndexLogRecord();
+          create_index_record->deserialize(log_data.data() + offset);
+          std::string col_names_str = "";
+          for (size_t i = 0; i < create_index_record->col_names_.size(); ++i) {
+            if (i > 0) col_names_str += ",";
+            col_names_str += create_index_record->col_names_[i];
+          }
+          printf("  -> Redoing CREATE_INDEX operation: table=%s, columns=%s\n",
+                 create_index_record->table_name_.c_str(),
+                 col_names_str.c_str());
+          // CREATE_INDEX在redo时需要重新创建索引
+          is_need_redo_indexes_ = true;
+          delete create_index_record;
+          redo_count++;
+          printf("  -> CREATE_INDEX redo completed\n");
+          break;
+        }
+        case LogType::DROP_INDEX: {
+          DropIndexLogRecord *drop_index_record = new DropIndexLogRecord();
+          drop_index_record->deserialize(log_data.data() + offset);
+          std::string col_names_str = "";
+          for (size_t i = 0; i < drop_index_record->col_names_.size(); ++i) {
+            if (i > 0) col_names_str += ",";
+            col_names_str += drop_index_record->col_names_[i];
+          }
+          printf("  -> Redoing DROP_INDEX operation: table=%s, columns=%s\n",
+                 drop_index_record->table_name_.c_str(),
+                 col_names_str.c_str());
+          // DROP_INDEX在redo时不需要特殊处理，因为索引会在最后统一重建
+          delete drop_index_record;
+          redo_count++;
+          printf("  -> DROP_INDEX redo completed\n");
+          break;
+        }
         case LogType::BEGIN:
         case LogType::COMMIT:
         case LogType::ABORT:
@@ -1066,4 +1184,100 @@ void RecoveryManager::redo_indexes() {
     }
   }
   delete context;
+}
+
+/**
+ * @description: 撤销创建索引操作
+ * @param {CreateIndexLogRecord*} log_record 创建索引日志记录
+ */
+void RecoveryManager::undo_create_index(CreateIndexLogRecord *log_record) {
+  printf("Undoing CREATE_INDEX: table=%s\n", log_record->table_name_.c_str());
+  
+  try {
+    // 撤销创建索引操作：删除索引
+    if (sm_manager_->get_ix_manager()->exists(log_record->table_name_, log_record->col_names_)) {
+      std::string index_name = sm_manager_->get_ix_manager()->get_index_name(log_record->table_name_, log_record->col_names_);
+      
+      // 检查索引是否在ihs_中打开，如果是则先关闭
+      auto ihs_iter = sm_manager_->ihs_.find(index_name);
+      if (ihs_iter != sm_manager_->ihs_.end()) {
+        IxIndexHandle *index = ihs_iter->second.get();
+        // 清除缓存
+        for (int i = 0; i < index->get_pages_num(); i++) {
+          PageId page_id = {index->get_fd(), i};
+          while (buffer_pool_manager_->unpin_page(page_id, true));
+          buffer_pool_manager_->delete_page(page_id);
+        }
+        sm_manager_->get_ix_manager()->close_index(index);
+        sm_manager_->ihs_.erase(ihs_iter);
+      }
+      
+      // 删除索引文件
+      sm_manager_->get_ix_manager()->destroy_index(log_record->table_name_, log_record->col_names_);
+      
+      // 从表元数据中移除索引信息
+      if (sm_manager_->db_.is_table(log_record->table_name_)) {
+        TabMeta &tab = sm_manager_->db_.get_table(log_record->table_name_);
+        auto index_iter = std::find_if(tab.indexes.begin(), tab.indexes.end(),
+          [&](const IndexMeta& idx) {
+            if (idx.cols.size() != log_record->col_names_.size()) return false;
+            for (size_t i = 0; i < idx.cols.size(); i++) {
+              if (idx.cols[i].name != log_record->col_names_[i]) return false;
+            }
+            return true;
+          });
+        if (index_iter != tab.indexes.end()) {
+          tab.indexes.erase(index_iter);
+        }
+      }
+      
+      printf("Successfully undid CREATE_INDEX for table %s\n", log_record->table_name_.c_str());
+    } else {
+      printf("Index does not exist for table %s, no undo needed\n", log_record->table_name_.c_str());
+    }
+  } catch (const std::exception &e) {
+    printf("Error undoing CREATE_INDEX for table %s: %s\n", 
+           log_record->table_name_.c_str(), e.what());
+  }
+}
+
+/**
+ * @description: 撤销删除索引操作
+ * @param {DropIndexLogRecord*} log_record 删除索引日志记录
+ */
+void RecoveryManager::undo_drop_index(DropIndexLogRecord *log_record) {
+  printf("Undoing DROP_INDEX: table=%s\n", log_record->table_name_.c_str());
+  
+  try {
+    // 撤销删除索引操作：重新创建索引
+    // 检查表是否存在
+    if (!sm_manager_->db_.is_table(log_record->table_name_)) {
+      printf("Table %s does not exist, cannot undo DROP_INDEX\n", log_record->table_name_.c_str());
+      return;
+    }
+    
+    // 检查索引是否已经存在
+    if (sm_manager_->get_ix_manager()->exists(log_record->table_name_, log_record->col_names_)) {
+      printf("Index already exists for table %s, no undo needed\n", log_record->table_name_.c_str());
+      return;
+    }
+    
+    // 重新创建索引
+    auto &table_meta = sm_manager_->db_.get_table(log_record->table_name_);
+    std::vector<ColMeta> index_cols;
+    for (const std::string &col_name : log_record->col_names_) {
+      auto col_iter = const_cast<TabMeta&>(table_meta).get_col(col_name);
+      index_cols.emplace_back(*col_iter);
+    }
+    
+    auto *context = new Context(nullptr, nullptr, &transaction_);
+    std::string index_name = sm_manager_->get_ix_manager()->get_index_name(log_record->table_name_, log_record->col_names_);
+    sm_manager_->redo_index(log_record->table_name_, table_meta, log_record->col_names_, index_name, context);
+    delete context;
+    
+    printf("Successfully undid DROP_INDEX for table %s\n", log_record->table_name_.c_str());
+  } catch (const std::exception &e) {
+    printf("Error undoing DROP_INDEX for table %s: %s\n", 
+           log_record->table_name_.c_str(), e.what());
+  }
 }

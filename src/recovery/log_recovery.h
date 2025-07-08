@@ -56,6 +56,8 @@ private:
   void undo_insert(InsertLogRecord *log_record);
   void undo_delete(DeleteLogRecord *log_record);
   void undo_update(UpdateLogRecord *log_record);
+  void undo_create_index(CreateIndexLogRecord *log_record);
+  void undo_drop_index(DropIndexLogRecord *log_record);
 
 private:
   LogBuffer buffer_;                       // 读入日志

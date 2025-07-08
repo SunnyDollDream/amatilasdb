@@ -308,6 +308,16 @@ void SmManager::create_index(const std::string &tab_name,
   if (tab_meta.is_index(col_names)) {
     throw IndexExistsError(tab_name, col_names);
   }
+  
+  // 如果在事务中，记录CREATE_INDEX日志
+  if (context != nullptr && context->txn_ != nullptr) {
+    CreateIndexLogRecord create_index_log(context->txn_->get_transaction_id(), 
+                                          tab_name, col_names, 
+                                          context->txn_->get_prev_lsn());
+    lsn_t lsn = context->log_mgr_->add_log_to_buffer(&create_index_log);
+    context->txn_->set_prev_lsn(lsn);
+  }
+  
   std::vector<ColMeta> index_cols;
   for (const std::string &col_name : col_names)
     index_cols.emplace_back(*tab_meta.get_col(col_name));
@@ -358,6 +368,16 @@ void SmManager::drop_index(const std::string &tab_name,
   if (!ix_manager_->exists(tab_name, col_names)) {
     throw IndexNotFoundError(tab_name, col_names);
   }
+  
+  // 如果在事务中，记录DROP_INDEX日志
+  if (context != nullptr && context->txn_ != nullptr) {
+    DropIndexLogRecord drop_index_log(context->txn_->get_transaction_id(), 
+                                      tab_name, col_names, 
+                                      context->txn_->get_prev_lsn());
+    lsn_t lsn = context->log_mgr_->add_log_to_buffer(&drop_index_log);
+    context->txn_->set_prev_lsn(lsn);
+  }
+  
   std::string index_name = ix_manager_->get_index_name(tab_name, col_names);
   IxIndexHandle *index = ihs_.at(index_name).get();
   // 清除缓存
