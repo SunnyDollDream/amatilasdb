@@ -103,7 +103,8 @@ void RecoveryManager::analyze() {
         lsn_mapping_.clear();
         dirty_page_table_.clear();
         lsn_mapping_[checkpoint_record.lsn_] = checkpoint_record.log_tid_;
-        printf("Static checkpoint found at LSN %d, cleared recovery state\n", checkpoint_record.lsn_);
+        printf("Static checkpoint found at LSN %d, cleared recovery state\n",
+               checkpoint_record.lsn_);
         break;
       }
       }
@@ -161,7 +162,7 @@ void RecoveryManager::redo_insert(InsertLogRecord *log_record) {
     if (!record_exists) {
       file_handle->insert_record(log_record->rid_,
                                  log_record->insert_value_.data);
-      is_need_redo_indexes_ = true;  // 设置索引重建标志
+      is_need_redo_indexes_ = true; // 设置索引重建标志
       printf(
           "    INSERT operation executed successfully: table=%s, RID=(%d,%d)\n",
           log_record->table_name_.c_str(), log_record->rid_.page_no,
@@ -204,7 +205,7 @@ void RecoveryManager::redo_delete(DeleteLogRecord *log_record) {
 
     if (record_exists) {
       file_handle->delete_record(log_record->rid_, nullptr);
-      is_need_redo_indexes_ = true;  // 设置索引重建标志
+      is_need_redo_indexes_ = true; // 设置索引重建标志
       printf(
           "    DELETE operation executed successfully: table=%s, RID=(%d,%d)\n",
           log_record->table_name_.c_str(), log_record->rid_.page_no,
@@ -248,7 +249,7 @@ void RecoveryManager::redo_update(UpdateLogRecord *log_record) {
     if (record_exists) {
       file_handle->update_record(log_record->rid_, log_record->new_value_.data,
                                  nullptr);
-      is_need_redo_indexes_ = true;  // 设置索引重建标志
+      is_need_redo_indexes_ = true; // 设置索引重建标志
       printf(
           "    UPDATE operation executed successfully: table=%s, RID=(%d,%d)\n",
           log_record->table_name_.c_str(), log_record->rid_.page_no,
@@ -286,9 +287,10 @@ void RecoveryManager::undo_insert(InsertLogRecord *log_record) {
     // 检查记录是否存在
     if (file_handle->is_record(log_record->rid_)) {
       file_handle->delete_record(log_record->rid_, nullptr);
-      is_need_redo_indexes_ = true;  // 设置索引重建标志
-      printf("Undo insert: table=%s, rid=(%d,%d)\n", log_record->table_name_.c_str(),
-             log_record->rid_.page_no, log_record->rid_.slot_no);
+      is_need_redo_indexes_ = true; // 设置索引重建标志
+      printf("Undo insert: table=%s, rid=(%d,%d)\n",
+             log_record->table_name_.c_str(), log_record->rid_.page_no,
+             log_record->rid_.slot_no);
     }
   } catch (const std::exception &e) {
     printf("Error in undo_insert: %s\n", e.what());
@@ -321,7 +323,7 @@ void RecoveryManager::undo_delete(DeleteLogRecord *log_record) {
     if (!file_handle->is_record(log_record->rid_)) {
       file_handle->insert_record(log_record->rid_,
                                  log_record->delete_value_.data);
-      is_need_redo_indexes_ = true;  // 设置索引重建标志
+      is_need_redo_indexes_ = true; // 设置索引重建标志
       printf("Undo delete: table=%s, rid=(%d,%d)\n",
              log_record->table_name_.c_str(), log_record->rid_.page_no,
              log_record->rid_.slot_no);
@@ -357,7 +359,7 @@ void RecoveryManager::undo_update(UpdateLogRecord *log_record) {
     if (file_handle->is_record(log_record->rid_)) {
       file_handle->update_record(log_record->rid_, log_record->old_value_.data,
                                  nullptr);
-      is_need_redo_indexes_ = true;  // 设置索引重建标志
+      is_need_redo_indexes_ = true; // 设置索引重建标志
       printf("Undo update: table=%s, rid=(%d,%d)\n",
              log_record->table_name_.c_str(), log_record->rid_.page_no,
              log_record->rid_.slot_no);
@@ -452,10 +454,10 @@ void RecoveryManager::redo() {
     // 第二遍扫描：重做已提交事务的数据操作
     printf("\n=== Second scan: Redoing operations of committed transactions "
            "===\n");
-    offset = 0;  // 重置offset开始第二遍扫描
+    offset = 0; // 重置offset开始第二遍扫描
     int redo_count = 0;
     log_record_count = 0;
-    while (offset < log_data.size()) {  // 使用log_data.size()而不是log_file_size
+    while (offset < log_data.size()) { // 使用log_data.size()而不是log_file_size
       LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
                                                       OFFSET_LOG_TYPE);
       txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
@@ -474,8 +476,8 @@ void RecoveryManager::redo() {
           InsertLogRecord *insert_record = new InsertLogRecord();
           insert_record->deserialize(log_data.data() + offset);
           printf("  -> Redoing INSERT operation: table=%s, RID=(%d,%d)\n",
-                 insert_record->table_name_.c_str(), insert_record->rid_.page_no,
-                 insert_record->rid_.slot_no);
+                 insert_record->table_name_.c_str(),
+                 insert_record->rid_.page_no, insert_record->rid_.slot_no);
           redo_insert(insert_record);
           delete insert_record;
           redo_count++;
@@ -554,11 +556,11 @@ void RecoveryManager::undo() {
 
   printf("Starting undo phase with %zu active transactions\n",
          active_txn_.size());
-  
+
   // 打印活跃事务ID
   printf("Active transaction IDs: ");
-  for (const auto& txn_id : active_txn_) {
-    printf("%d ", txn_id);
+  for (const auto &txn_id : active_txn_) {
+    printf("%ld ", txn_id);
   }
   printf("\n");
 
@@ -596,24 +598,28 @@ void RecoveryManager::undo() {
                                                       OFFSET_LOG_TYPE);
       txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
                                                       OFFSET_LOG_TID);
-      
+
       // 打印所有日志记录的信息
-      printf("Log record: txn_id=%d, log_type=%d (%s)\n", txn_id, static_cast<int>(log_type),
-             log_type == LogType::UPDATE ? "UPDATE" : 
-             log_type == LogType::INSERT ? "INSERT" : 
-             log_type == LogType::DELETE ? "DELETE" : 
-             log_type == LogType::BEGIN ? "BEGIN" : 
-             log_type == LogType::COMMIT ? "COMMIT" : 
-             log_type == LogType::ABORT ? "ABORT" : "UNKNOWN");
+      printf("Log record: txn_id=%ld, log_type=%d (%s)\n", txn_id,
+             static_cast<int>(log_type),
+             log_type == LogType::UPDATE   ? "UPDATE"
+             : log_type == LogType::INSERT ? "INSERT"
+             : log_type == LogType::DELETE ? "DELETE"
+             : log_type == LogType::BEGIN  ? "BEGIN"
+             : log_type == LogType::COMMIT ? "COMMIT"
+             : log_type == LogType::ABORT  ? "ABORT"
+                                           : "UNKNOWN");
 
       if (active_txn_.count(txn_id) > 0) {
-        printf("Found operation for active txn %d, log_type=%d (%s)\n", txn_id, static_cast<int>(log_type), 
-               log_type == LogType::UPDATE ? "UPDATE" : 
-               log_type == LogType::INSERT ? "INSERT" : 
-               log_type == LogType::DELETE ? "DELETE" : 
-               log_type == LogType::BEGIN ? "BEGIN" : 
-               log_type == LogType::COMMIT ? "COMMIT" : 
-               log_type == LogType::ABORT ? "ABORT" : "UNKNOWN");
+        printf("Found operation for active txn %ld, log_type=%d (%s)\n", txn_id,
+               static_cast<int>(log_type),
+               log_type == LogType::UPDATE   ? "UPDATE"
+               : log_type == LogType::INSERT ? "INSERT"
+               : log_type == LogType::DELETE ? "DELETE"
+               : log_type == LogType::BEGIN  ? "BEGIN"
+               : log_type == LogType::COMMIT ? "COMMIT"
+               : log_type == LogType::ABORT  ? "ABORT"
+                                             : "UNKNOWN");
         switch (log_type) {
         case LogType::INSERT: {
           InsertLogRecord *insert_record = new InsertLogRecord();
@@ -709,10 +715,10 @@ void RecoveryManager::undo() {
  */
 void RecoveryManager::recover_from_checkpoint() {
   printf("Starting checkpoint-based recovery...\n");
-  
+
   // 获取最后一个检查点的LSN
   lsn_t checkpoint_lsn = get_last_checkpoint_lsn();
-  
+
   if (checkpoint_lsn == INVALID_LSN) {
     printf("No checkpoint found, performing full recovery...\n");
     // 没有检查点，执行完整的恢复流程
@@ -720,13 +726,14 @@ void RecoveryManager::recover_from_checkpoint() {
     redo();
     undo();
   } else {
-    printf("Found checkpoint at LSN %d, starting recovery from checkpoint...\n", checkpoint_lsn);
+    printf("Found checkpoint at LSN %d, starting recovery from checkpoint...\n",
+           checkpoint_lsn);
     // 从检查点开始恢复
     analyze_from_lsn(checkpoint_lsn);
     redo_from_lsn(checkpoint_lsn);
     undo();
   }
-  
+
   // 只在需要时恢复索引
   if (is_need_redo_indexes_) {
     printf("Data modifications detected, rebuilding indexes...\n");
@@ -734,7 +741,7 @@ void RecoveryManager::recover_from_checkpoint() {
   } else {
     printf("No data modifications detected, skipping index rebuild.\n");
   }
-  
+
   printf("Checkpoint-based recovery completed.\n");
 }
 
@@ -769,18 +776,20 @@ lsn_t RecoveryManager::get_last_checkpoint_lsn() {
     // 从后往前扫描查找最后一个检查点
     lsn_t last_checkpoint_lsn = INVALID_LSN;
     uint32_t offset = 0;
-    
+
     while (offset < log_file_size) {
-      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset + OFFSET_LOG_TYPE);
-      
+      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
+                                                      OFFSET_LOG_TYPE);
+
       if (log_type == LogType::STATIC_CHECKPOINT) {
         StaticCheckpointLogRecord checkpoint_record;
         checkpoint_record.deserialize(log_data.data() + offset);
         last_checkpoint_lsn = checkpoint_record.lsn_;
         printf("Found checkpoint at LSN %d\n", last_checkpoint_lsn);
       }
-      
-      uint32_t log_len = *reinterpret_cast<uint32_t *>(log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+
+      uint32_t log_len = *reinterpret_cast<uint32_t *>(
+          log_data.data() + offset + OFFSET_LOG_TOT_LEN);
       if (log_len == 0 || log_len > log_file_size) {
         break;
       }
@@ -832,16 +841,18 @@ void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
     // 从指定LSN开始分析
     uint32_t offset = 0;
     bool found_start = false;
-    
+
     while (offset < log_file_size) {
-      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset + OFFSET_LOG_TYPE);
-      lsn_t current_lsn = *reinterpret_cast<lsn_t *>(log_data.data() + offset + OFFSET_LSN);
-      
+      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
+                                                      OFFSET_LOG_TYPE);
+      lsn_t current_lsn =
+          *reinterpret_cast<lsn_t *>(log_data.data() + offset + OFFSET_LSN);
+
       // 找到起始LSN后开始分析
       if (!found_start && current_lsn >= start_lsn) {
         found_start = true;
       }
-      
+
       if (found_start) {
         switch (log_type) {
         case LogType::BEGIN: {
@@ -892,15 +903,20 @@ void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
           lsn_mapping_.clear();
           dirty_page_table_.clear();
           lsn_mapping_[checkpoint_record.lsn_] = checkpoint_record.log_tid_;
-          printf("Static checkpoint found at LSN %d during checkpoint analysis\n", checkpoint_record.lsn_);
+          printf(
+              "Static checkpoint found at LSN %d during checkpoint analysis\n",
+              checkpoint_record.lsn_);
           break;
         }
         }
       }
 
-      uint32_t log_len = *reinterpret_cast<uint32_t *>(log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+      uint32_t log_len = *reinterpret_cast<uint32_t *>(
+          log_data.data() + offset + OFFSET_LOG_TOT_LEN);
       if (log_len == 0 || log_len > log_file_size) {
-        printf("Warning: Invalid log length %u at offset %d, stopping analysis\n", log_len, offset);
+        printf(
+            "Warning: Invalid log length %u at offset %d, stopping analysis\n",
+            log_len, offset);
         break;
       }
       offset += log_len;
@@ -924,7 +940,8 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
     return;
   }
 
-  printf("Starting redo phase from LSN %d with log file size: %d bytes\n", start_lsn, log_file_size);
+  printf("Starting redo phase from LSN %d with log file size: %d bytes\n",
+         start_lsn, log_file_size);
 
   const int CHUNK_SIZE = 64 * 1024;
   char *chunk_buffer = new char[CHUNK_SIZE];
@@ -947,20 +964,24 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
     uint32_t offset = 0;
     bool found_start = false;
     int redo_count = 0;
-    
+
     while (offset < log_file_size) {
-      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset + OFFSET_LOG_TYPE);
-      lsn_t current_lsn = *reinterpret_cast<lsn_t *>(log_data.data() + offset + OFFSET_LSN);
-      txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset + OFFSET_LOG_TID);
-      
+      LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
+                                                      OFFSET_LOG_TYPE);
+      lsn_t current_lsn =
+          *reinterpret_cast<lsn_t *>(log_data.data() + offset + OFFSET_LSN);
+      txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
+                                                      OFFSET_LOG_TID);
+
       // 找到起始LSN后开始重做
       if (!found_start && current_lsn >= start_lsn) {
         found_start = true;
       }
-      
+
       if (found_start && committed_txns_.count(txn_id) > 0) {
-        printf("Processing log LSN=%d, type=%d, txn_id=%lu\n", current_lsn, (int)log_type, txn_id);
-        
+        printf("Processing log LSN=%d, type=%d, txn_id=%lu\n", current_lsn,
+               (int)log_type, txn_id);
+
         switch (log_type) {
         case LogType::INSERT: {
           InsertLogRecord *insert_record = new InsertLogRecord();
@@ -1004,15 +1025,18 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
         }
       }
 
-      uint32_t log_len = *reinterpret_cast<uint32_t *>(log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+      uint32_t log_len = *reinterpret_cast<uint32_t *>(
+          log_data.data() + offset + OFFSET_LOG_TOT_LEN);
       if (log_len == 0 || log_len > log_file_size) {
-        printf("Warning: Invalid log length %u at offset %d, stopping redo\n", log_len, offset);
+        printf("Warning: Invalid log length %u at offset %d, stopping redo\n",
+               log_len, offset);
         break;
       }
       offset += log_len;
     }
 
-    printf("Redo phase from checkpoint completed. Redid %d operations\n", redo_count);
+    printf("Redo phase from checkpoint completed. Redid %d operations\n",
+           redo_count);
 
   } catch (const std::exception &e) {
     delete[] chunk_buffer;
@@ -1025,17 +1049,21 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
  * @description: 重建所有表的索引
  */
 void RecoveryManager::redo_indexes() {
-    std::vector<std::string> col_names;
-    auto *context = new Context(nullptr, nullptr, &transaction_);
-    for (auto &[table_name, _]: sm_manager_->fhs_) {
-        auto &table_meta = sm_manager_->db_.get_table(table_name);
-        for (auto &index_meta: table_meta.indexes) {
-            for (auto &col: index_meta.cols) {
-                col_names.emplace_back(col.name);
-            }
-            sm_manager_->redo_index(table_name, table_meta, col_names, index_meta.tab_name, context);
-            col_names.clear();
-        }
+  std::vector<std::string> col_names;
+  auto *context = new Context(nullptr, nullptr, &transaction_);
+  for (auto &[table_name, _] : sm_manager_->fhs_) {
+    auto &table_meta = sm_manager_->db_.get_table(table_name);
+    for (auto &index_meta : table_meta.indexes) {
+      for (auto &col : index_meta.cols) {
+        col_names.emplace_back(col.name);
+      }
+      // 生成正确的索引名称：表名 + "_" + 列名1 + "_" + 列名2 + ... + ".idx"
+      std::string index_name =
+          sm_manager_->get_ix_manager()->get_index_name(table_name, col_names);
+      sm_manager_->redo_index(table_name, table_meta, col_names, index_name,
+                              context);
+      col_names.clear();
     }
-    delete context;
+  }
+  delete context;
 }
