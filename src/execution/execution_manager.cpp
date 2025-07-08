@@ -151,6 +151,17 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
                 break;                        
         }
 
+    } else if (auto x = std::dynamic_pointer_cast<ExplainPlan>(plan)) {
+        std::string explain_output = format_explain_plan(x->subplan_, 0);
+
+        memcpy(context->data_send_ + *(context->offset_), explain_output.c_str(), explain_output.length());
+        *(context->offset_) += explain_output.length();
+
+        std::fstream outfile;
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        outfile << explain_output;
+        outfile.close();
+        
     } else if(auto x = std::dynamic_pointer_cast<SetKnobPlan>(plan)) {
         switch (x->set_knob_type_)
         {
@@ -232,4 +243,194 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
 // 执行DML语句
 void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec){
     exec->Next();
+}
+
+// 格式化EXPLAIN输出
+std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth) {
+    std::string indent(depth * 2, ' ');
+    std::string result;
+    
+    if (!plan) {
+        return indent + "NULL Plan\n";
+    }
+    
+    switch (plan->tag) {
+        case T_SeqScan: {
+            auto scan_plan = std::dynamic_pointer_cast<ScanPlan>(plan);
+            result += indent + "-> Seq Scan on " + scan_plan->tab_name_;
+            if (!scan_plan->conds_.empty()) {
+                result += " (Filter: ";
+                for (size_t i = 0; i < scan_plan->conds_.size(); ++i) {
+                    if (i > 0) result += " AND ";
+                    result += scan_plan->conds_[i].lhs_col.col_name + " " + 
+                             (scan_plan->conds_[i].op == OP_EQ ? "=" :
+                              scan_plan->conds_[i].op == OP_NE ? "<>" :
+                              scan_plan->conds_[i].op == OP_LT ? "<" :
+                              scan_plan->conds_[i].op == OP_GT ? ">" :
+                              scan_plan->conds_[i].op == OP_LE ? "<=" : ">=") + " ";
+                    if (scan_plan->conds_[i].is_rhs_val) {
+                         auto& val = scan_plan->conds_[i].rhs_val;
+                         switch (val.type) {
+                             case TYPE_INT:
+                                 result += std::to_string(val.int_val);
+                                 break;
+                             case TYPE_FLOAT:
+                                 result += std::to_string(val.float_val);
+                                 break;
+                             case TYPE_STRING:
+                                 result += "'" + val.str_val + "'";
+                                 break;
+                             default:
+                                 result += "value";
+                         }
+                     } else {
+                         result += scan_plan->conds_[i].rhs_col.col_name;
+                     }
+                }
+                result += ")";
+            }
+            result += "\n";
+            break;
+        }
+        case T_IndexScan: {
+            auto scan_plan = std::dynamic_pointer_cast<ScanPlan>(plan);
+            result += indent + "-> Index Scan on " + scan_plan->tab_name_;
+            if (!scan_plan->conds_.empty()) {
+                result += " (Index Cond: ";
+                for (size_t i = 0; i < scan_plan->conds_.size(); ++i) {
+                    if (i > 0) result += " AND ";
+                    result += scan_plan->conds_[i].lhs_col.col_name + " " + 
+                             (scan_plan->conds_[i].op == OP_EQ ? "=" :
+                              scan_plan->conds_[i].op == OP_NE ? "<>" :
+                              scan_plan->conds_[i].op == OP_LT ? "<" :
+                              scan_plan->conds_[i].op == OP_GT ? ">" :
+                              scan_plan->conds_[i].op == OP_LE ? "<=" : ">=") + " ";
+                    if (scan_plan->conds_[i].is_rhs_val) {
+                         auto& val = scan_plan->conds_[i].rhs_val;
+                         switch (val.type) {
+                             case TYPE_INT:
+                                 result += std::to_string(val.int_val);
+                                 break;
+                             case TYPE_FLOAT:
+                                 result += std::to_string(val.float_val);
+                                 break;
+                             case TYPE_STRING:
+                                 result += "'" + val.str_val + "'";
+                                 break;
+                             default:
+                                 result += "value";
+                         }
+                     } else {
+                         result += scan_plan->conds_[i].rhs_col.col_name;
+                     }
+                }
+                result += ")";
+            }
+            result += "\n";
+            break;
+        }
+        case T_NestLoop: {
+            auto join_plan = std::dynamic_pointer_cast<JoinPlan>(plan);
+            result += indent + "-> Nested Loop Join";
+            if (!join_plan->conds_.empty()) {
+                result += " (Join Cond: ";
+                for (size_t i = 0; i < join_plan->conds_.size(); ++i) {
+                    if (i > 0) result += " AND ";
+                    result += join_plan->conds_[i].lhs_col.tab_name + "." + join_plan->conds_[i].lhs_col.col_name + " " + 
+                             (join_plan->conds_[i].op == OP_EQ ? "=" :
+                              join_plan->conds_[i].op == OP_NE ? "<>" :
+                              join_plan->conds_[i].op == OP_LT ? "<" :
+                              join_plan->conds_[i].op == OP_GT ? ">" :
+                              join_plan->conds_[i].op == OP_LE ? "<=" : ">=") + " " +
+                             join_plan->conds_[i].rhs_col.tab_name + "." + join_plan->conds_[i].rhs_col.col_name;
+                }
+                result += ")";
+            }
+            result += "\n";
+            result += format_explain_plan(join_plan->left_, depth + 1);
+            result += format_explain_plan(join_plan->right_, depth + 1);
+            break;
+        }
+        case T_SortMerge: {
+            auto join_plan = std::dynamic_pointer_cast<JoinPlan>(plan);
+            result += indent + "-> Sort Merge Join";
+            if (!join_plan->conds_.empty()) {
+                result += " (Join Cond: ";
+                for (size_t i = 0; i < join_plan->conds_.size(); ++i) {
+                    if (i > 0) result += " AND ";
+                    result += join_plan->conds_[i].lhs_col.tab_name + "." + join_plan->conds_[i].lhs_col.col_name + " " + 
+                             (join_plan->conds_[i].op == OP_EQ ? "=" :
+                              join_plan->conds_[i].op == OP_NE ? "<>" :
+                              join_plan->conds_[i].op == OP_LT ? "<" :
+                              join_plan->conds_[i].op == OP_GT ? ">" :
+                              join_plan->conds_[i].op == OP_LE ? "<=" : ">=") + " " +
+                             join_plan->conds_[i].rhs_col.tab_name + "." + join_plan->conds_[i].rhs_col.col_name;
+                }
+                result += ")";
+            }
+            result += "\n";
+            result += format_explain_plan(join_plan->left_, depth + 1);
+            result += format_explain_plan(join_plan->right_, depth + 1);
+            break;
+        }
+        case T_Projection: {
+            auto proj_plan = std::dynamic_pointer_cast<ProjectionPlan>(plan);
+            result += indent + "-> Projection";
+            if (!proj_plan->sel_cols_.empty()) {
+                result += " (Output: ";
+                for (size_t i = 0; i < proj_plan->sel_cols_.size(); ++i) {
+                    if (i > 0) result += ", ";
+                    if (!proj_plan->sel_cols_[i].tab_name.empty()) {
+                        result += proj_plan->sel_cols_[i].tab_name + ".";
+                    }
+                    result += proj_plan->sel_cols_[i].col_name;
+                }
+                result += ")";
+            }
+            result += "\n";
+            result += format_explain_plan(proj_plan->subplan_, depth + 1);
+            break;
+        }
+        case T_Sort: {
+            auto sort_plan = std::dynamic_pointer_cast<SortPlan>(plan);
+            result += indent + "-> Sort";
+            if (!sort_plan->sel_cols_.empty()) {
+                result += " (Order: ";
+                for (size_t i = 0; i < sort_plan->sel_cols_.size(); ++i) {
+                    if (i > 0) result += ", ";
+                    if (!sort_plan->sel_cols_[i].tab_name.empty()) {
+                        result += sort_plan->sel_cols_[i].tab_name + ".";
+                    }
+                    result += sort_plan->sel_cols_[i].col_name;
+                    if (i < sort_plan->is_desc_list_.size()) {
+                        result += sort_plan->is_desc_list_[i] ? " DESC" : " ASC";
+                    }
+                }
+                result += ")";
+            }
+            result += "\n";
+            result += format_explain_plan(sort_plan->subplan_, depth + 1);
+            break;
+        }
+        case T_Aggregate: {
+            auto agg_plan = std::dynamic_pointer_cast<AggregatePlan>(plan);
+            result += indent + "-> Aggregate";
+            if (!agg_plan->group_by_cols_.empty()) {
+                result += " (Group By: ";
+                for (size_t i = 0; i < agg_plan->group_by_cols_.size(); ++i) {
+                    if (i > 0) result += ", ";
+                    result += agg_plan->group_by_cols_[i]->col_name;
+                }
+                result += ")";
+            }
+            result += "\n";
+            result += format_explain_plan(agg_plan->prev_, depth + 1);
+            break;
+        }
+        default:
+            result += indent + "-> Unknown Plan Type\n";
+            break;
+    }
+    
+    return result;
 }

@@ -12,9 +12,10 @@ See the Mulan PSL v2 for more details. */
 #include <vector>
 #include <string>
 #include <memory>
+#include <map>
 
 enum JoinType {
-    INNER_JOIN, LEFT_JOIN, RIGHT_JOIN, FULL_JOIN
+    INNER_JOIN, LEFT_JOIN, RIGHT_JOIN, FULL_JOIN, SEMI_JOIN
 };
 namespace ast {
 
@@ -216,22 +217,22 @@ namespace ast {
         std::shared_ptr<Value> val;
 
         //2t增量更新add
-        bool isAdd = false;
+        bool isAdd;
 
 
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
                 col_name(std::move(col_name_)), val(std::move(val_)) {}
-       // 新增构造函数支持isAdd参数
-        SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_) :
-            col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_) {}
     };
 
     struct BinaryExpr : public TreeNode {
-        std::shared_ptr<Col> lhs;
+        std::shared_ptr<Expr> lhs;
         SvCompOp op;
         std::shared_ptr<Expr> rhs;
 
         BinaryExpr(std::shared_ptr<Col> lhs_, SvCompOp op_, std::shared_ptr<Expr> rhs_) :
+                lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) {}
+        
+        BinaryExpr(std::shared_ptr<Expr> lhs_, SvCompOp op_, std::shared_ptr<Expr> rhs_) :
                 lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) {}
     };
 
@@ -303,6 +304,7 @@ namespace ast {
     struct SelectStmt : public TreeNode {
         std::vector<std::shared_ptr<Col>> cols;
         std::vector<std::string> tabs;
+        std::map<std::string, std::string> table_aliases; // alias -> table_name mapping
         std::vector<std::shared_ptr<BinaryExpr>> conds;
         std::vector<std::shared_ptr<JoinExpr>> jointree;
         std::shared_ptr<GroupByClause> group_by_clause;
@@ -338,6 +340,13 @@ namespace ast {
             has_having = (bool) having_clause;
             has_limit = (limit_count > 0);
         }
+    };
+
+    struct ExplainStmt : public TreeNode {
+        std::shared_ptr<SelectStmt> select_stmt;
+
+        ExplainStmt(std::shared_ptr<SelectStmt> select_stmt_) :
+                select_stmt(std::move(select_stmt_)) {}
     };
 
 // set enable_nestloop
@@ -392,6 +401,15 @@ namespace ast {
         std::vector<std::shared_ptr<AggreCol>> sv_aggres;
         std::shared_ptr<GroupByClause>         sv_group_by_Clause;
         std::shared_ptr<HavingClause>          sv_having_clause;
+
+        std::shared_ptr<JoinExpr>              sv_join;
+        std::vector<std::shared_ptr<JoinExpr>> sv_joins;
+
+        struct {
+            std::vector<std::string> tables;
+            std::vector<std::shared_ptr<JoinExpr>> joins;
+            std::map<std::string, std::string> table_aliases; // alias -> table_name mapping
+        } sv_table_list;
 
     };
 
