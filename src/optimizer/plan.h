@@ -42,10 +42,12 @@ typedef enum PlanTag{
     T_SeqScan,
     T_IndexScan,
     T_NestLoop,
+    T_SemiJoin,     // semi join
     T_SortMerge,    // sort merge join
     T_Sort,
     T_Projection,
-    T_Aggregate
+    T_Aggregate,
+    T_Explain
 } PlanTag;
 
 // 查询执行计划
@@ -254,4 +256,15 @@ public:
         has_group_by_ = has_group_by;
         has_having_ = has_having;
     }
+};
+
+class ExplainPlan : public Plan {
+public:
+    std::shared_ptr<Plan> subplan_;
+    
+    ExplainPlan(std::shared_ptr<Plan> subplan) {
+        tag = T_Explain;
+        subplan_ = std::move(subplan);
+    }
+    ~ExplainPlan(){}
 };

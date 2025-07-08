@@ -12,9 +12,10 @@ See the Mulan PSL v2 for more details. */
 #include <vector>
 #include <string>
 #include <memory>
+#include <map>
 
 enum JoinType {
-    INNER_JOIN, LEFT_JOIN, RIGHT_JOIN, FULL_JOIN
+    INNER_JOIN, LEFT_JOIN, RIGHT_JOIN, FULL_JOIN, SEMI_JOIN
 };
 namespace ast {
 
@@ -224,11 +225,14 @@ namespace ast {
     };
 
     struct BinaryExpr : public TreeNode {
-        std::shared_ptr<Col> lhs;
+        std::shared_ptr<Expr> lhs;
         SvCompOp op;
         std::shared_ptr<Expr> rhs;
 
         BinaryExpr(std::shared_ptr<Col> lhs_, SvCompOp op_, std::shared_ptr<Expr> rhs_) :
+                lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) {}
+        
+        BinaryExpr(std::shared_ptr<Expr> lhs_, SvCompOp op_, std::shared_ptr<Expr> rhs_) :
                 lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) {}
     };
 
@@ -300,6 +304,7 @@ namespace ast {
     struct SelectStmt : public TreeNode {
         std::vector<std::shared_ptr<Col>> cols;
         std::vector<std::string> tabs;
+        std::map<std::string, std::string> table_aliases; // alias -> table_name mapping
         std::vector<std::shared_ptr<BinaryExpr>> conds;
         std::vector<std::shared_ptr<JoinExpr>> jointree;
         std::shared_ptr<GroupByClause> group_by_clause;
@@ -335,6 +340,13 @@ namespace ast {
             has_having = (bool) having_clause;
             has_limit = (limit_count > 0);
         }
+    };
+
+    struct ExplainStmt : public TreeNode {
+        std::shared_ptr<SelectStmt> select_stmt;
+
+        ExplainStmt(std::shared_ptr<SelectStmt> select_stmt_) :
+                select_stmt(std::move(select_stmt_)) {}
     };
 
 // set enable_nestloop
@@ -389,6 +401,15 @@ namespace ast {
         std::vector<std::shared_ptr<AggreCol>> sv_aggres;
         std::shared_ptr<GroupByClause>         sv_group_by_Clause;
         std::shared_ptr<HavingClause>          sv_having_clause;
+
+        std::shared_ptr<JoinExpr>              sv_join;
+        std::vector<std::shared_ptr<JoinExpr>> sv_joins;
+
+        struct {
+            std::vector<std::string> tables;
+            std::vector<std::shared_ptr<JoinExpr>> joins;
+            std::map<std::string, std::string> table_aliases; // alias -> table_name mapping
+        } sv_table_list;
 
     };
 
