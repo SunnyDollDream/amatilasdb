@@ -443,6 +443,20 @@ void SmManager::redo_index(const std::string &tab_name,
 
     // 删除旧的索引文件（如果存在）
     if (ix_manager_->exists(tab_name, col_names)) {
+      // 检查索引是否在ihs_中打开，如果是则先关闭
+      auto ihs_iter = ihs_.find(index_name);
+      if (ihs_iter != ihs_.end()) {
+        IxIndexHandle *index = ihs_iter->second.get();
+        // 清除缓存
+        for (int i = 0; i < index->get_pages_num(); i++) {
+          PageId page_id = {index->get_fd(), i};
+          while (buffer_pool_manager_->unpin_page(page_id, true))
+            ;
+          buffer_pool_manager_->delete_page(page_id);
+        }
+        ix_manager_->close_index(index);
+        ihs_.erase(ihs_iter);
+      }
       ix_manager_->destroy_index(tab_name, col_names);
     }
 
