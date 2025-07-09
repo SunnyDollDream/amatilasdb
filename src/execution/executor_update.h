@@ -16,6 +16,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 #include "recovery/log_manager.h"
+#include "common/common.h"
 
 class UpdateExecutor : public AbstractExecutor {
 private:
@@ -40,20 +41,21 @@ public:
         context_ = context;
     }
 
-    //2t
     std::unique_ptr<RmRecord> Next() override {
-
-        // 类型检查与转换（保留基础类型校验）
+        // 类型检查与转换（支持表达式）
         for (auto &set_clause: set_clauses_) {
             auto lhs_col = tab_.get_col(set_clause.lhs.col_name);
-            if (lhs_col->type == TYPE_FLOAT && set_clause.rhs.type == TYPE_INT) {
-                set_clause.rhs.type = TYPE_FLOAT;
-                set_clause.rhs.float_val = (float) set_clause.rhs.int_val;
-            } else if (lhs_col->type != set_clause.rhs.type) {
-                throw IncompatibleTypeError(coltype2str(lhs_col->type), coltype2str(set_clause.rhs.type));
-            }
-            if (!set_clause.is_add) {
-                set_clause.rhs.init_raw(lhs_col->len);
+            if (!set_clause.is_expr_) {
+                // 简单赋值的类型检查
+                if (lhs_col->type == TYPE_FLOAT && set_clause.rhs.type == TYPE_INT) {
+                    set_clause.rhs.type = TYPE_FLOAT;
+                    set_clause.rhs.float_val = (float) set_clause.rhs.int_val;
+                } else if (lhs_col->type != set_clause.rhs.type) {
+                    throw IncompatibleTypeError(coltype2str(lhs_col->type), coltype2str(set_clause.rhs.type));
+                }
+                if (!set_clause.is_add) {
+                    set_clause.rhs.init_raw(lhs_col->len);
+                }
             }
         }
         RmRecord old_rec;
@@ -64,12 +66,19 @@ public:
 
             auto rec = fh_->get_record(rid, context_);
             old_rec = *rec;
-            // 生成新记录（保留字段更新逻辑）
+            // 生成新记录（支持表达式求值）
             for (auto &set: set_clauses_) {
                 auto col = tab_.get_col(set.lhs.col_name);
-                if (!set.is_add) {
+                if (set.is_expr_) {
+                    // 表达式赋值：支持如 score = score + 5.5
+                    Value expr_result = evaluate_expr(set.rhs_expr_.get(), rec.get(), tab_.cols);
+                    expr_result.init_raw(col->len);
+                    memcpy(rec->data + col->offset, expr_result.raw->data, col->len);
+                } else if (!set.is_add) {
+                    // 简单赋值
                     memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
                 } else {
+                    // 加法赋值（保留兼容性）
                     std::shared_ptr<RmRecord> raw = std::make_shared<RmRecord>(col->len);
                     if (set.rhs.type == TYPE_INT) {
                         *(int *) (raw->data) = *reinterpret_cast<int *>(rec->data + col->offset) + set.rhs.int_val;

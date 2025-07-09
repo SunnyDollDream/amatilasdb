@@ -43,13 +43,18 @@ Transaction *TransactionManager::begin(Transaction *txn,
         txn->get_lock_set()->clear();
     }
     // 3
-    // 设置事务状态为DEFAULT
-    txn->set_state(TransactionState::DEFAULT);
-    // 设置int64_t的时间戳
-    txn->set_start_ts(next_timestamp_);
-    next_timestamp_++;
-
-    // MVCC: 将事务添加到水印管理中
+    // MVCC: 设置事务的读时间戳为新分配的时间戳
+    auto& mvcc_manager = MVCCManager::get_instance();
+    timestamp_t read_ts = mvcc_manager.get_next_timestamp();
+    txn->set_start_ts(read_ts);
+    
+    // 设置事务状态为GROWING
+    txn->set_state(TransactionState::GROWING);
+    
+    // MVCC: 将事务添加到活跃事务集合
+    mvcc_manager.add_active_txn(txn->get_transaction_id());
+    
+    // 将事务添加到水印管理中
     watermark_.AddTxn(txn->get_start_ts());
     
     // 将事务加入到全局事务表中
@@ -77,6 +82,11 @@ Transaction *TransactionManager::begin(Transaction *txn,
  * @param {LogManager*} log_manager 日志管理器指针
  */
 void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
+    // 检查事务状态
+    if (txn->get_state() != TransactionState::GROWING) {
+        return;
+    }
+    
     // Todo:
     // 1. 如果存在未提交的写操作，提交所有的写操作
     // 2. 释放所有锁
@@ -92,9 +102,19 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
         txn->set_prev_lsn(lsn);
     }
 
-    // 1 MVCC: 设置提交时间戳
-    txn->set_commit_ts(next_timestamp_);
-    next_timestamp_++;
+    // MVCC: 分配提交时间戳并更新版本链
+    auto& mvcc_manager = MVCCManager::get_instance();
+    timestamp_t commit_ts = mvcc_manager.get_next_timestamp();
+    txn->set_commit_ts(commit_ts);
+    
+    // 更新所有该事务的版本的时间戳
+    mvcc_manager.assign_commit_timestamp(txn->get_transaction_id(), commit_ts);
+    
+    // MVCC: 从活跃事务集合中移除（必须在assign_commit_timestamp之后立即执行）
+    mvcc_manager.remove_active_txn(txn->get_transaction_id());
+    
+    // 更新最后提交时间戳
+    mvcc_manager.update_last_committed_ts(commit_ts);
 
     // 2 释放锁
     auto lock_set = txn->get_lock_set();
@@ -113,7 +133,7 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     // 5 更新事务状态
     txn->set_state(TransactionState::COMMITTED);
     
-    // MVCC: 从水印管理中移除事务并更新提交时间戳
+    // 从水印管理中移除事务并更新提交时间戳
     watermark_.RemoveTxn(txn->get_start_ts());
     watermark_.UpdateCommitTs(txn->get_commit_ts());
     
@@ -123,7 +143,8 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     lock.unlock();
     
     // 定期进行垃圾回收
-    if (next_timestamp_ % 100 == 0) {
+    if (commit_ts % 100 == 0) {
+        mvcc_manager.cleanup_version_chains(commit_ts);
         GarbageCollection();
     }
 }
@@ -272,7 +293,14 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
     // 5 更新事务状态
     txn->set_state(TransactionState::ABORTED);
     
-    // MVCC: 从水印管理中移除事务
+    // MVCC: 回滚事务的所有版本
+    auto& mvcc_manager = MVCCManager::get_instance();
+    mvcc_manager.rollback_transaction(txn->get_transaction_id());
+    
+    // 从活跃事务集合中移除
+    mvcc_manager.remove_active_txn(txn->get_transaction_id());
+    
+    // 从水印管理中移除事务
     watermark_.RemoveTxn(txn->get_start_ts());
     
     // 从运行事务集合中移除
@@ -281,7 +309,9 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
     lock.unlock();
     
     // 定期进行垃圾回收
-    if (next_timestamp_ % 100 == 0) {
+    timestamp_t current_ts = mvcc_manager.get_next_timestamp();
+    if (current_ts % 100 == 0) {
+        mvcc_manager.cleanup_version_chains(current_ts);
         GarbageCollection();
     }
 }

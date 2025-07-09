@@ -9,12 +9,14 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "rm_file_handle.h"
+#include "common/common.h"
+#include "transaction/transaction_manager.h"
 
 void update_file_hdr(DiskManager* disk_manager, int fd, const RmFileHdr& file_hdr) {
     disk_manager->write_page(fd, RM_FILE_HDR_PAGE, (char*)&file_hdr, sizeof(RmFileHdr));
 }
 /**
- * @description: 获取当前表中记录号为rid的记录
+ * @description: 获取当前表中记录号为rid的记录（支持MVCC）
  * @param {Rid&} rid 记录号，指定记录的位置
  * @param {Context*} context
  * @return {unique_ptr<RmRecord>} rid对应的记录对象指针
@@ -24,14 +26,108 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
 
     if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-        throw RecordNotFoundError(rid.page_no, rid.slot_no); // 明确异常类型
+        throw RecordNotFoundError(rid.page_no, rid.slot_no);
     }
 
     char* slot_data = page_handle.get_slot(rid.slot_no);
-    auto record = std::make_unique<RmRecord>(file_hdr_.record_size, slot_data);
-    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+    auto base_record = std::make_unique<RmRecord>(file_hdr_.record_size, slot_data);
+    
+    // 如果没有事务上下文，直接返回基础记录
+    if (context == nullptr || context->txn_ == nullptr) {
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        return base_record;
+    }
+    
+    // MVCC版本可见性检查
+    auto& mvcc_manager = MVCCManager::get_instance();
+    timestamp_t read_ts = context->txn_->get_start_ts();
+    txn_id_t reader_txn_id = context->txn_->get_transaction_id();
+    
+    // 获取活跃事务集合用于可见性判断
+    auto active_txns = mvcc_manager.get_active_txns();
+    auto all_version_logs = mvcc_manager.get_undo_logs(rid, fd_, read_ts, reader_txn_id);
+    
 
-    return record;
+    
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+    
+    // 如果没有版本链，返回基础记录
+    if (all_version_logs.empty()) {
+        return base_record;
+    }
+    
+    // 沿着版本链找第一个可见的版本
+    auto visible_record = std::make_unique<RmRecord>(file_hdr_.record_size);
+    bool found_visible = false;
+    bool record_exists = true;
+    bool has_insert_version = false;
+    
+    // 检查是否有INSERT版本
+    for (const auto& log : all_version_logs) {
+        if (log.type_ == WType::INSERT_TUPLE) {
+            has_insert_version = true;
+            break;
+        }
+    }
+    
+    // 按版本链顺序检查可见性
+    for (const auto& log : all_version_logs) {
+        bool is_visible = false;
+        
+
+        
+        // MVCC可见性判断
+        if (log.txn_id_ == reader_txn_id) {
+            // 自己的修改总是可见
+            is_visible = true;
+
+        } else if (log.ts_ > 0 && log.ts_ <= read_ts && !active_txns.count(log.txn_id_)) {
+            // 已提交（ts_ > 0）且提交时间戳 <= 读时间戳，且事务不再活跃的版本可见
+            is_visible = true;
+
+        } else {
+
+        }
+        // 其他事务未提交的修改（ts_ == 0）或仍在活跃事务集合中的修改不可见
+        
+        if (is_visible) {
+            if (log.type_ == WType::INSERT_TUPLE) {
+                // INSERT版本：使用插入的值
+                memcpy(visible_record->data, log.value_->data, file_hdr_.record_size);
+                found_visible = true;
+                record_exists = true;
+                break;
+            } else if (log.type_ == WType::UPDATE_TUPLE) {
+                // UPDATE版本：使用更新后的新值
+                memcpy(visible_record->data, log.value_->data, file_hdr_.record_size);
+                found_visible = true;
+                record_exists = true;
+                break;
+            } else if (log.type_ == WType::DELETE_TUPLE) {
+                // DELETE版本：记录被删除
+                record_exists = false;
+                break;
+            }
+        }
+    }
+    
+    // 如果没有找到可见版本，检查基础记录
+    if (!found_visible && record_exists) {
+        if (has_insert_version) {
+            // 有INSERT版本但不可见，记录不存在
+            record_exists = false;
+        } else {
+            // 没有INSERT版本，使用基础记录
+            return base_record;
+        }
+    }
+    
+    // 如果记录不存在
+    if (!record_exists) {
+        throw RecordNotFoundError(rid.page_no, rid.slot_no);
+    }
+    
+    return visible_record;
 }
 
 /**
@@ -81,6 +177,15 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         update_file_hdr(disk_manager_, fd_, file_hdr_);
     }
 
+    // MVCC: 为插入操作创建版本记录
+    if (context != nullptr && context->txn_ != nullptr) {
+        auto& mvcc_manager = MVCCManager::get_instance();
+        auto undo_log = std::make_shared<UndoLog>(WType::INSERT_TUPLE, 0, 
+                                                  context->txn_->get_transaction_id(), 
+                                                  rid, RmRecord(file_hdr_.record_size, buf));
+        mvcc_manager.add_version(rid, fd_, undo_log);
+    }
+
     // 6. 标记页面为脏并释放
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 
@@ -123,20 +228,47 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
 }
 
 /**
- * @description: 删除记录文件中记录号为rid的记录
+ * @description: 删除记录文件中记录号为rid的记录（支持MVCC）
  * @param {Rid&} rid 要删除的记录的记录号（位置）
  * @param {Context*} context
  */
 void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
 
-    // 关键修复：在删除前检查记录是否存在
+    // 检查记录是否存在
     if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
         throw RecordNotFoundError(rid.page_no, rid.slot_no);
     }
 
-    // 关键修复：使用删除前的状态判断页面是否满
+    // MVCC: 检查写写冲突
+    if (context != nullptr && context->txn_ != nullptr) {
+        auto& mvcc_manager = MVCCManager::get_instance();
+        auto undo_logs = mvcc_manager.get_undo_logs(rid, fd_, UINT64_MAX, 
+                                                    context->txn_->get_transaction_id());
+        
+        // 检查是否有其他事务的未提交版本
+        for (const auto& log : undo_logs) {
+            if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+                buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN);
+            }
+            if (log.txn_id_ != context->txn_->get_transaction_id() && 
+                log.ts_ > context->txn_->get_start_ts()) {
+                buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN);
+            }
+        }
+        
+        // 保存删除前的记录用于undo
+        char* slot_data = page_handle.get_slot(rid.slot_no);
+        auto undo_log = std::make_shared<UndoLog>(WType::DELETE_TUPLE, 0,
+                                                  context->txn_->get_transaction_id(),
+                                                  rid, RmRecord(file_hdr_.record_size, slot_data));
+        mvcc_manager.add_version(rid, fd_, undo_log);
+    }
+
+    // 使用删除前的状态判断页面是否满
     bool was_full = (page_handle.page_hdr->num_records == file_hdr_.num_records_per_page);
 
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
@@ -146,7 +278,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     if (was_full) {
         page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
         file_hdr_.first_free_page_no = page_handle.page->get_page_id().page_no;
-        update_file_hdr(disk_manager_, fd_, file_hdr_);  // 立即更新文件头
+        update_file_hdr(disk_manager_, fd_, file_hdr_);
     }
 
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
@@ -154,7 +286,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
 
 
 /**
- * @description: 更新记录文件中记录号为rid的记录
+ * @description: 更新记录文件中记录号为rid的记录（支持MVCC）
  * @param {Rid&} rid 要更新的记录的记录号（位置）
  * @param {char*} buf 新记录的数据
  * @param {Context*} context
@@ -167,7 +299,50 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
         throw RecordNotFoundError(rid.page_no, rid.slot_no);
     }
 
-    memcpy(page_handle.get_slot(rid.slot_no), buf, file_hdr_.record_size);
+    // 保存原始数据
+    char* slot_data = page_handle.get_slot(rid.slot_no);
+    char* original_data = new char[file_hdr_.record_size];
+    memcpy(original_data, slot_data, file_hdr_.record_size);
+
+    // MVCC版本管理：不直接修改基础记录
+    if (context != nullptr && context->txn_ != nullptr) {
+        auto& mvcc_manager = MVCCManager::get_instance();
+        auto undo_logs = mvcc_manager.get_undo_logs(rid, fd_, UINT64_MAX,
+                                                    context->txn_->get_transaction_id());
+        
+        // 检查是否有其他事务的未提交版本
+        for (const auto& log : undo_logs) {
+            if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+                delete[] original_data;
+                buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN);
+            }
+            if (log.txn_id_ != context->txn_->get_transaction_id() && 
+                log.ts_ > context->txn_->get_start_ts()) {
+                delete[] original_data;
+                buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN);
+            }
+        }
+        
+        // 创建新版本，存储新值（不直接修改物理记录）
+        RmRecord new_record(file_hdr_.record_size, buf);
+        auto version_log = std::make_shared<UndoLog>(
+            WType::UPDATE_TUPLE,
+            0, // 临时时间戳，提交时再分配
+            context->txn_->get_transaction_id(),
+            rid,
+            new_record // 存储新值作为这个事务的版本
+        );
+        
+        // 添加到版本链
+        mvcc_manager.add_version(rid, fd_, version_log);
+    } else {
+        // 非事务上下文，直接更新记录
+        memcpy(slot_data, buf, file_hdr_.record_size);
+    }
+    
+    delete[] original_data;
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 

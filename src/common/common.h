@@ -15,8 +15,18 @@ See the Mulan PSL v2 for more details. */
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <mutex>
+#include <atomic>
+#include <optional>
 #include "defs.h"
 #include "record/rm_defs.h"
+#include "transaction/txn_defs.h"
+#include "system/sm_meta.h"
+
+// 前向声明
+class Transaction;
 
 
 struct TabCol {
@@ -192,10 +202,214 @@ struct Condition {
     Value rhs_val;    // right-hand side value
 };
 
+// 表达式操作类型
+enum ExprOp
+{
+    EXPR_CONST,
+    EXPR_COL,
+    EXPR_ADD,
+    EXPR_SUB,
+    EXPR_MUL,
+    EXPR_DIV
+};
+
+// 表达式节点
+struct ExprNode
+{
+    ExprOp op_;
+    Value val_;                       // 常量值
+    TabCol col_;                      // 列引用
+    std::shared_ptr<ExprNode> left_;  // 左子表达式
+    std::shared_ptr<ExprNode> right_; // 右子表达式
+
+    ExprNode(ExprOp op) : op_(op), left_(nullptr), right_(nullptr) {}
+
+    // 创建常量表达式
+    static std::shared_ptr<ExprNode> make_const(const Value &val)
+    {
+        auto node = std::make_shared<ExprNode>(EXPR_CONST);
+        node->val_ = val;
+        return node;
+    }
+
+    // 创建列引用表达式
+    static std::shared_ptr<ExprNode> make_col(const TabCol &col)
+    {
+        auto node = std::make_shared<ExprNode>(EXPR_COL);
+        node->col_ = col;
+        return node;
+    }
+
+    // 创建二元运算表达式
+    static std::shared_ptr<ExprNode> make_binary(ExprOp op,
+                                                 std::shared_ptr<ExprNode> left,
+                                                 std::shared_ptr<ExprNode> right)
+    {
+        auto node = std::make_shared<ExprNode>(op);
+        node->left_ = left;
+        node->right_ = right;
+        return node;
+    }
+};
+
 struct SetClause {
     TabCol lhs;
-    Value rhs;
+    Value rhs;                           // 简单赋值
+    std::shared_ptr<ExprNode> rhs_expr_; // 表达式赋值
+    bool is_expr_;                       // 是否为表达式
+    bool is_add;                         // 兼容原有代码
 
-    //2t
-    bool is_add;
+    SetClause() : is_expr_(false), is_add(false) {}
+
+    // 简单赋值构造函数
+    SetClause(const TabCol &lhs_col, const Value &rhs_val)
+        : lhs(lhs_col), rhs(rhs_val), is_expr_(false), is_add(false) {}
+
+    // 表达式赋值构造函数
+    SetClause(const TabCol &lhs_col, std::shared_ptr<ExprNode> expr)
+        : lhs(lhs_col), rhs_expr_(expr), is_expr_(true), is_add(false) {}
+
+    // 简单赋值构造函数（带is_add参数）
+    SetClause(const TabCol &lhs_col, const Value &rhs_val, bool is_add_flag)
+        : lhs(lhs_col), rhs(rhs_val), is_expr_(false), is_add(is_add_flag) {}
 };
+
+// MVCC相关数据结构
+
+/* 版本记录，用于MVCC版本链 */
+struct UndoLog
+{
+    WType type_;                                     // 操作类型：INSERT/DELETE/UPDATE
+    timestamp_t ts_;                                 // 创建此版本的事务时间戳
+    txn_id_t txn_id_;                               // 创建此版本的事务ID
+    Rid rid_;                                       // 记录位置
+    std::shared_ptr<RmRecord> value_;               // 版本值（使用智能指针管理内存）
+    std::shared_ptr<UndoLog> prev_version_;         // 指向前一个版本的UndoLog
+
+    UndoLog() = default;
+
+    UndoLog(WType type, timestamp_t ts, txn_id_t txn_id, const Rid &rid, const RmRecord &val)
+        : type_(type), ts_(ts), txn_id_(txn_id), rid_(rid), prev_version_(nullptr) 
+    {
+        // 安全地创建RmRecord的副本
+        value_ = std::make_shared<RmRecord>(val);
+    }
+    
+    // 提供访问器方法
+    const RmRecord& get_value() const { return *value_; }
+    RmRecord& get_value() { return *value_; }
+};
+
+/* 版本链管理器 */
+class VersionChain
+{
+public:
+    std::shared_ptr<UndoLog> head_; // 版本链头部（最新版本）
+    std::mutex chain_latch_;        // 版本链锁
+
+    VersionChain() : head_(nullptr) {}
+
+    void insert_version(std::shared_ptr<UndoLog> new_version)
+    {
+        std::lock_guard<std::mutex> lock(chain_latch_);
+        new_version->prev_version_ = head_;
+        head_ = new_version;
+    }
+
+    std::vector<UndoLog> get_undo_logs_until_timestamp(timestamp_t read_ts, txn_id_t reader_txn_id)
+    {
+        std::lock_guard<std::mutex> lock(chain_latch_);
+        std::vector<UndoLog> result;
+        auto current = head_;
+
+        bool return_all = (read_ts == UINT64_MAX);
+        while (current != nullptr) {
+            if (return_all) {
+                // 写操作冲突检测需要看到所有版本
+                result.push_back(*current);
+            } else {
+                // READER 视图：只返回自己的版本，其他版本的可见性在get_record中判断
+                if (current->txn_id_ == reader_txn_id) {
+                    result.push_back(*current);
+                } else {
+                    // 对于其他事务的版本，也需要返回以便在get_record中进行可见性判断
+                    result.push_back(*current);
+                }
+            }
+            current = current->prev_version_;
+        }
+
+        return result;
+    }
+
+    // 新增：根据读时间戳和活跃事务集返回可见版本
+    std::optional<UndoLog> get_visible_version(timestamp_t read_ts, txn_id_t reader_txn_id, const std::unordered_set<txn_id_t> &active_txns)
+    {
+        std::lock_guard<std::mutex> lock(chain_latch_);
+        auto current = head_;
+        while (current != nullptr)
+        {
+            // 1. 版本由已提交事务产生，且ts <= read_ts，且创建该版本的事务不再活跃
+            // 2. 或者是本事务自己未提交的版本
+            if ((current->ts_ <= read_ts && !active_txns.count(current->txn_id_)) ||
+                (current->txn_id_ == reader_txn_id))
+            {
+                return *current;
+            }
+            current = current->prev_version_;
+        }
+        return std::nullopt;
+    }
+};
+
+/* MVCC管理器 */
+class MVCCManager
+{
+private:
+    std::unordered_map<int64_t, std::shared_ptr<VersionChain>> version_chains_; // rid -> 版本链
+    std::mutex manager_latch_;
+    std::atomic<timestamp_t> last_committed_ts_{0}; // 最后提交的时间戳
+    std::atomic<timestamp_t> next_ts_{1};           // 全局时间戳计数器
+    std::unordered_set<txn_id_t> active_txns_;      // 活跃事务集合
+
+public:
+    static MVCCManager &get_instance()
+    {
+        static MVCCManager instance;
+        return instance;
+    }
+
+    void add_version(const Rid &rid, int fd, std::shared_ptr<UndoLog> undo_log);
+    std::vector<UndoLog> get_undo_logs(const Rid &rid, int fd, timestamp_t read_ts, txn_id_t reader_txn_id);
+    void update_last_committed_ts(timestamp_t ts);
+    timestamp_t get_last_committed_ts();
+    timestamp_t get_next_timestamp();
+    void assign_commit_timestamp(txn_id_t txn_id, timestamp_t commit_ts);
+    void add_active_txn(txn_id_t txn_id);
+    void remove_active_txn(txn_id_t txn_id);
+    bool is_txn_active(txn_id_t txn_id);
+    std::unordered_set<txn_id_t> get_active_txns(); // 获取活跃事务集合的副本
+    std::shared_ptr<VersionChain> get_version_chain(const Rid &rid, int fd); // 获取版本链
+    void rollback_transaction(txn_id_t txn_id);                          // 回滚指定事务的所有版本
+    std::vector<std::pair<Rid, int>> get_inserted_rids(txn_id_t txn_id); // 获取事务插入的所有RID
+    void cleanup_version_chains(timestamp_t current_ts);                 // 清理版本链中的旧版本
+
+private:
+    int64_t rid_to_key(const Rid &rid, int fd)
+    {
+        // 使用fd、page_no和slot_no组合生成唯一key
+        // 高16位：fd，中间32位：page_no，低16位：slot_no
+        return (static_cast<int64_t>(fd) << 48) |
+               (static_cast<int64_t>(rid.page_no) << 16) |
+               static_cast<int64_t>(rid.slot_no);
+    }
+};
+
+// MVCC相关函数声明
+auto ReconstructTuple(const TabMeta *schema, const RmRecord &base_tuple, const TupleMeta &base_meta,
+                      const std::vector<UndoLog> &undo_logs) -> std::optional<RmRecord>;
+
+auto IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool;
+
+// 值表达式计算
+Value evaluate_expr(const ExprNode *expr, const RmRecord *record, const std::vector<ColMeta> &cols);
