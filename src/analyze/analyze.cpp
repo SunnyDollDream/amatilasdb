@@ -106,13 +106,22 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
 
         // 拿到set的值
         for (auto &set: x->set_clauses) {
-            SetClause set_item{
-                    {.tab_name = x->tab_name, .col_name = set->col_name},
-                    // 转换为内部 Value 类型
-                    convert_sv_value(set->val),
-                    set->isAdd};
-
-            query->set_clauses.push_back(set_item);
+            if (set->is_expr) {
+                // 表达式赋值
+                auto expr_node = convert_ast_expr_to_expr_node(set->expr, query->tables);
+                SetClause set_item{
+                        {.tab_name = x->tab_name, .col_name = set->col_name},
+                        expr_node};
+                query->set_clauses.push_back(set_item);
+            } else {
+                // 简单值赋值
+                SetClause set_item{
+                        {.tab_name = x->tab_name, .col_name = set->col_name},
+                        // 转换为内部 Value 类型
+                        convert_sv_value(set->val),
+                        set->isAdd};
+                query->set_clauses.push_back(set_item);
+            }
         }
 
         // where条件
@@ -337,4 +346,63 @@ CompOp Analyze::convert_sv_comp_op(ast::SvCompOp op) {
             {ast::SV_OP_GE, OP_GE},
     };
     return m.at(op);
+}
+
+std::shared_ptr<ExprNode> Analyze::convert_ast_expr_to_expr_node(const std::shared_ptr<ast::Expr> &ast_expr, const std::vector<std::string> &table_names) {
+    if (auto value = std::dynamic_pointer_cast<ast::Value>(ast_expr)) {
+        // 常量值
+        Value val = convert_sv_value(value);
+        return ExprNode::make_const(val);
+    } else if (auto col = std::dynamic_pointer_cast<ast::Col>(ast_expr)) {
+        // 列引用
+        TabCol tab_col{col->tab_name, col->col_name};
+        
+        // 如果表名为空，需要推断
+        if (tab_col.tab_name.empty()) {
+            std::vector<ColMeta> all_cols;
+            get_all_cols(table_names, all_cols);
+            tab_col = check_column(all_cols, tab_col);
+        }
+        
+        return ExprNode::make_col(tab_col);
+    } else if (auto binary_expr = std::dynamic_pointer_cast<ast::BinaryExpr>(ast_expr)) {
+        // 二元表达式
+        auto left = convert_ast_expr_to_expr_node(binary_expr->lhs, table_names);
+        auto right = convert_ast_expr_to_expr_node(binary_expr->rhs, table_names);
+        
+        ExprOp op;
+        switch (binary_expr->op) {
+            case ast::SV_OP_ADD:
+                op = EXPR_ADD;
+                break;
+            case ast::SV_OP_SUB:
+                op = EXPR_SUB;
+                break;
+            case ast::SV_OP_MUL:
+                op = EXPR_MUL;
+                break;
+            case ast::SV_OP_DIV:
+                op = EXPR_DIV;
+                break;
+            default:
+                throw InternalError("Unsupported binary operator in expression");
+        }
+        
+        return ExprNode::make_binary(op, left, right);
+    } else if (auto unary_expr = std::dynamic_pointer_cast<ast::UnaryExpr>(ast_expr)) {
+        // 一元表达式（负号）
+        auto operand = convert_ast_expr_to_expr_node(unary_expr->operand, table_names);
+        
+        if (unary_expr->op == ast::SV_OP_NEG) {
+            // 创建一个常量0和操作数相减来实现负号
+            Value zero;
+            zero.set_int(0);
+            auto zero_node = ExprNode::make_const(zero);
+            return ExprNode::make_binary(EXPR_SUB, zero_node, operand);
+        } else {
+            throw InternalError("Unsupported unary operator in expression");
+        }
+    } else {
+        throw InternalError("Unsupported expression type");
+    }
 }

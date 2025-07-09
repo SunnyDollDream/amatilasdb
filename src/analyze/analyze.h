@@ -59,6 +59,7 @@ private:
     void check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds);
     Value convert_sv_value(const std::shared_ptr<ast::Value> &sv_val);
     CompOp convert_sv_comp_op(ast::SvCompOp op);
+    std::shared_ptr<ExprNode> convert_ast_expr_to_expr_node(const std::shared_ptr<ast::Expr> &ast_expr, const std::vector<std::string> &table_names);
 
 
     //2t 检查表是否存在

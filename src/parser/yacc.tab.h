@@ -94,23 +94,24 @@ extern int yydebug;
     ENABLE_SORTMERGE = 295,        /* ENABLE_SORTMERGE  */
     STATIC_CHECKPOINT = 296,       /* STATIC_CHECKPOINT  */
     EXPLAIN = 297,                 /* EXPLAIN  */
-    AVG = 298,                     /* AVG  */
-    SUM = 299,                     /* SUM  */
-    COUNT = 300,                   /* COUNT  */
-    MAX = 301,                     /* MAX  */
-    MIN = 302,                     /* MIN  */
-    AS = 303,                      /* AS  */
-    GROUP = 304,                   /* GROUP  */
-    HAVING = 305,                  /* HAVING  */
-    LEQ = 306,                     /* LEQ  */
-    NEQ = 307,                     /* NEQ  */
-    GEQ = 308,                     /* GEQ  */
-    T_EOF = 309,                   /* T_EOF  */
-    IDENTIFIER = 310,              /* IDENTIFIER  */
-    VALUE_STRING = 311,            /* VALUE_STRING  */
-    VALUE_INT = 312,               /* VALUE_INT  */
-    VALUE_FLOAT = 313,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 314               /* VALUE_BOOL  */
+    UMINUS = 298,                  /* UMINUS  */
+    AVG = 299,                     /* AVG  */
+    SUM = 300,                     /* SUM  */
+    COUNT = 301,                   /* COUNT  */
+    MAX = 302,                     /* MAX  */
+    MIN = 303,                     /* MIN  */
+    AS = 304,                      /* AS  */
+    GROUP = 305,                   /* GROUP  */
+    HAVING = 306,                  /* HAVING  */
+    LEQ = 307,                     /* LEQ  */
+    NEQ = 308,                     /* NEQ  */
+    GEQ = 309,                     /* GEQ  */
+    T_EOF = 310,                   /* T_EOF  */
+    IDENTIFIER = 311,              /* IDENTIFIER  */
+    VALUE_STRING = 312,            /* VALUE_STRING  */
+    VALUE_INT = 313,               /* VALUE_INT  */
+    VALUE_FLOAT = 314,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 315               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
