@@ -16,6 +16,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 #include "recovery/log_manager.h"
+#include "transaction/transaction_manager.h"
 
 class UpdateExecutor : public AbstractExecutor {
 private:
@@ -26,6 +27,78 @@ private:
     std::string tab_name_;
     std::vector<SetClause> set_clauses_;
     SmManager *sm_manager_;
+
+    // MVCC: 检查写入冲突
+    void CheckWriteConflict(const Rid& rid) {
+        auto txn = context_->txn_;
+        auto txn_mgr = context_->txn_mgr_;
+        
+        // 获取版本链信息
+        auto version_link = txn_mgr->GetVersionLink(rid, tab_name_);
+        if (!version_link.has_value()) {
+            return; // 没有版本链，无冲突
+        }
+        
+        // 检查是否有未提交的修改
+        if (version_link->in_progress_) {
+            auto undo_link = version_link->prev_;
+            if (undo_link.IsValid() && undo_link.prev_txn_ != txn->get_transaction_id()) {
+                // 其他事务正在修改这条记录
+                throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
+        // 检查最新版本的提交时间戳
+        auto undo_link = version_link->prev_;
+        if (undo_link.IsValid()) {
+            auto undo_log = txn_mgr->GetUndoLogOptional(undo_link);
+            if (undo_log.has_value() && undo_log->ts_ > txn->get_read_ts()) {
+                // 有更新的已提交版本，产生写入冲突
+                throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+    }
+    
+    // MVCC: 创建undo日志
+    void CreateUndoLog(const Rid& rid, const RmRecord& old_record, const RmRecord& new_record) {
+        auto txn = context_->txn_;
+        auto txn_mgr = context_->txn_mgr_;
+        
+        // 创建undo日志
+        UndoLog undo_log;
+        undo_log.is_deleted_ = false;
+        undo_log.ts_ = txn->get_start_ts();
+        
+        // 确定修改的字段
+        undo_log.modified_fields_.resize(tab_.cols.size(), false);
+        undo_log.tuple_.resize(tab_.cols.size());
+        
+        for (size_t i = 0; i < tab_.cols.size(); ++i) {
+            auto& col = tab_.cols[i];
+            if (memcmp(old_record.data + col.offset, new_record.data + col.offset, col.len) != 0) {
+                undo_log.modified_fields_[i] = true;
+                // 保存旧值
+                undo_log.tuple_[i].type = col.type;
+                undo_log.tuple_[i].init_raw(col.len);
+                memcpy(undo_log.tuple_[i].raw->data, old_record.data + col.offset, col.len);
+            }
+        }
+        
+        // 获取当前版本链
+        auto current_version_link = txn_mgr->GetVersionLink(rid, tab_name_);
+        if (current_version_link.has_value()) {
+            undo_log.prev_version_ = current_version_link->prev_;
+        }
+        
+        // 添加到事务的undo日志中
+        auto undo_link = txn->AppendUndoLog(std::move(undo_log));
+        
+        // 更新版本链
+        VersionUndoLink new_version_link;
+        new_version_link.prev_ = undo_link;
+        new_version_link.in_progress_ = true;
+        txn_mgr->UpdateVersionLink(rid, new_version_link, tab_name_);
+    }
 
 public:
     UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
@@ -59,6 +132,11 @@ public:
         RmRecord old_rec;
         RmRecord new_rec;
         for (auto &rid: rids_) {
+            // MVCC: 检查写入冲突
+            if (context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+                CheckWriteConflict(rid);
+            }
+            
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
 
@@ -81,6 +159,12 @@ public:
                 }
             }
             new_rec = *rec;
+            
+            // MVCC: 创建undo日志
+            if (context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC && context_->txn_ != nullptr) {
+                CreateUndoLog(rid, old_rec, new_rec);
+            }
+            
             // 如果有事务，将原始记录保存到write_set中并记录日志
             if (context_->txn_ != nullptr) {
                 WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
@@ -105,7 +189,7 @@ public:
                 char* old_key = new char[index.col_tot_len];
                 char* new_key = new char[index.col_tot_len];
                 int offset = 0;
-                for(size_t j = 0; j < index.col_num; ++j) {
+                for(size_t j = 0; j < static_cast<size_t>(index.col_num); ++j) {
                     memcpy(old_key + offset, old_rec.data + index.cols[j].offset, index.cols[j].len);
                     memcpy(new_key + offset, new_rec.data + index.cols[j].offset, index.cols[j].len);
                     offset += index.cols[j].len;
@@ -124,7 +208,7 @@ public:
                 char old_key[index.col_tot_len];
                 char new_key[index.col_tot_len];
                 int offset = 0;
-                for(size_t j = 0; j < index.col_num; ++j) {
+                for(size_t j = 0; j < static_cast<size_t>(index.col_num); ++j) {
                     memcpy(old_key + offset, old_rec.data + index.cols[j].offset, index.cols[j].len);
                     memcpy(new_key + offset, new_rec.data + index.cols[j].offset, index.cols[j].len);
                     offset += index.cols[j].len;

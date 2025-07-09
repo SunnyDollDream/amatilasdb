@@ -152,6 +152,10 @@ public:
 
   /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
   void GarbageCollection();
+  
+  /** @brief 提交MVCC事务，更新版本链状态。 */
+  void CommitMVCCTransaction(Transaction* txn);
+    void AbortMVCCTransaction(Transaction* txn);
 
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;

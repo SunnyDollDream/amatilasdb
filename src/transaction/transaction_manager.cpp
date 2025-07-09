@@ -34,9 +34,10 @@ Transaction *TransactionManager::begin(Transaction *txn,
 
     // 1
     if (txn == nullptr) {
-        // 2
-        txn = new Transaction(next_txn_id_);
-        next_txn_id_++;
+        // 2 - 原子性地获取并递增事务ID，避免竞态条件
+        txn_id_t txn_id = next_txn_id_.fetch_add(1);
+        txn = new Transaction(txn_id);
+        printf("[DEBUG] Created new transaction with id: %d\n", txn_id);
     } else {
         // 如果重用现有事务，需要清空write_set
         txn->get_write_set()->clear();
@@ -45,12 +46,21 @@ Transaction *TransactionManager::begin(Transaction *txn,
     // 3
     // 设置事务状态为DEFAULT
     txn->set_state(TransactionState::DEFAULT);
-    // 设置int64_t的时间戳
-    txn->set_start_ts(next_timestamp_);
-    next_timestamp_++;
+    // 设置int64_t的时间戳 - 原子性地获取并递增时间戳
+    timestamp_t start_ts = next_timestamp_.fetch_add(1);
+    txn->set_start_ts(start_ts);
 
-    // MVCC: 将事务添加到水印管理中
-    watermark_.AddTxn(txn->get_start_ts());
+    // MVCC: 设置读时间戳和将事务添加到水印管理中
+    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+       // 读时间戳设置为最后提交的时间戳，确保只能看到已提交的数据
+        auto read_ts = last_commit_ts_.load();
+        txn->set_read_ts(read_ts);
+        printf("[DEBUG] Transaction %ld started: start_ts=%ld, read_ts=%ld, last_commit_ts=%ld\n", 
+               txn->get_transaction_id(), txn->get_start_ts(), read_ts, last_commit_ts_.load());
+        watermark_.AddTxn(txn->get_read_ts());
+    } else {
+        watermark_.AddTxn(txn->get_start_ts());
+    }
     
     // 将事务加入到全局事务表中
     std::unique_lock<std::mutex> lock(latch_);
@@ -92,9 +102,14 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
         txn->set_prev_lsn(lsn);
     }
 
-    // 1 MVCC: 设置提交时间戳
-    txn->set_commit_ts(next_timestamp_);
-    next_timestamp_++;
+    // 1 MVCC: 设置提交时间戳 - 原子性地获取并递增时间戳
+    timestamp_t commit_ts = next_timestamp_.fetch_add(1);
+    txn->set_commit_ts(commit_ts);
+    
+    // MVCC: 提交事务的所有修改，将in_progress标记设置为false
+    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+        CommitMVCCTransaction(txn);
+    }
 
     // 2 释放锁
     auto lock_set = txn->get_lock_set();
@@ -114,7 +129,12 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     txn->set_state(TransactionState::COMMITTED);
     
     // MVCC: 从水印管理中移除事务并更新提交时间戳
-    watermark_.RemoveTxn(txn->get_start_ts());
+    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+        watermark_.RemoveTxn(txn->get_read_ts());
+        last_commit_ts_.store(txn->get_commit_ts());
+    } else {
+        watermark_.RemoveTxn(txn->get_start_ts());
+    }
     watermark_.UpdateCommitTs(txn->get_commit_ts());
     
     // 从运行事务集合中移除
@@ -272,8 +292,13 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
     // 5 更新事务状态
     txn->set_state(TransactionState::ABORTED);
     
-    // MVCC: 从水印管理中移除事务
-    watermark_.RemoveTxn(txn->get_start_ts());
+    // MVCC: 从水印管理中移除事务并清理版本链
+    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+        AbortMVCCTransaction(txn);
+        watermark_.RemoveTxn(txn->get_read_ts());
+    } else {
+        watermark_.RemoveTxn(txn->get_start_ts());
+    }
     
     // 从运行事务集合中移除
     std::unique_lock<std::mutex> lock(latch_);
@@ -394,6 +419,70 @@ timestamp_t TransactionManager::GetWatermark() {
 /**
  * @description: 垃圾回收
  */
+/**
+ * @description: 提交MVCC事务，更新版本链状态
+ * @param {Transaction*} txn 要提交的事务
+ */
+void TransactionManager::CommitMVCCTransaction(Transaction* txn) {
+     // 遍历事务的所有undo日志，更新对应的版本链
+     for (size_t i = 0; i < txn->GetUndoLogNum(); ++i) {
+         auto undo_log = txn->GetUndoLog(i);
+         
+         // 更新undo日志的时间戳为提交时间戳
+         undo_log.ts_ = txn->get_commit_ts();
+         txn->ModifyUndoLog(i, undo_log);
+     }
+     
+     // 遍历所有版本链，将属于当前事务的in_progress标记设置为false
+     std::unique_lock<std::shared_mutex> lock(page_version_info_mutex_);
+     for (auto& [key, version_info] : page_version_info_) {
+         if (version_info.version_link_.has_value() && 
+             version_info.version_link_->in_progress_ &&
+             version_info.version_link_->prev_.IsValid() &&
+             version_info.version_link_->prev_.prev_txn_ == txn->get_transaction_id()) {
+             version_info.version_link_->in_progress_ = false;
+         }
+     }
+ }
+ 
+ /**
+  * @description: 回滚MVCC事务，清理版本链
+  * @param {Transaction*} txn 要回滚的事务
+  */
+ void TransactionManager::AbortMVCCTransaction(Transaction* txn) {
+     // 遍历所有版本链，移除属于当前事务的版本信息
+     std::unique_lock<std::shared_mutex> lock(page_version_info_mutex_);
+     auto it = page_version_info_.begin();
+     while (it != page_version_info_.end()) {
+         auto& [key, version_info] = *it;
+         
+         if (version_info.version_link_.has_value() && 
+             version_info.version_link_->in_progress_ &&
+             version_info.version_link_->prev_.IsValid() &&
+             version_info.version_link_->prev_.prev_txn_ == txn->get_transaction_id()) {
+             
+             // 恢复到前一个版本
+             if (version_info.version_link_->prev_.prev_log_idx_ == 0 && 
+                 version_info.version_link_->prev_.prev_txn_ == INVALID_TXN_ID) {
+                 // 这是插入操作，直接删除版本链
+                 it = page_version_info_.erase(it);
+                 continue;
+             } else {
+                 // 这是更新/删除操作，恢复到前一个版本
+                 auto undo_log_opt = GetUndoLogOptional(version_info.version_link_->prev_);
+                 if (undo_log_opt.has_value()) {
+                     version_info.version_link_->prev_ = undo_log_opt->prev_version_;
+                     version_info.version_link_->in_progress_ = false;
+                 } else {
+                     it = page_version_info_.erase(it);
+                     continue;
+                 }
+             }
+         }
+         ++it;
+     }
+ }
+
 void TransactionManager::GarbageCollection() {
     auto watermark = GetWatermark();
     

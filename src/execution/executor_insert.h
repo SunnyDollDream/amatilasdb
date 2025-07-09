@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 #include "recovery/log_manager.h"
+#include "transaction/transaction_manager.h"
 #include <iostream>
 
 class InsertExecutor : public AbstractExecutor {
@@ -25,6 +26,19 @@ class InsertExecutor : public AbstractExecutor {
     std::string tab_name_;          // 表名称
     Rid rid_;                       // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
     SmManager *sm_manager_;
+
+    // MVCC: 创建插入的版本链信息
+    void CreateInsertVersionLink(const Rid& rid) {
+        auto txn = context_->txn_;
+        auto txn_mgr = context_->txn_mgr_;
+        
+        // 对于插入操作，创建一个空的版本链
+        VersionUndoLink version_link;
+        version_link.prev_ = UndoLink{INVALID_TXN_ID, 0}; // 没有前一个版本
+        version_link.in_progress_ = true; // 标记为进行中
+        
+        txn_mgr->UpdateVersionLink(rid, version_link, tab_name_);
+    }
 
    public:
     InsertExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<Value> values, Context *context) {
@@ -63,19 +77,27 @@ class InsertExecutor : public AbstractExecutor {
 
             char* key = new char[index.col_tot_len];
             int offset = 0;
-            for(size_t j = 0; j < index.col_num; ++j) {
+            for(size_t j = 0; j < static_cast<size_t>(index.col_num); ++j) {
                 memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
                 offset += index.cols[j].len;
             }
 
             auto leaf_node = ih->find_leaf_page(key,Operation::FIND,context_->txn_).first;
             int idx = leaf_node->lower_bound(key);
-            if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
+            if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0)) {
+                delete[] key;
                 throw RMDBError("insert key not unique! --InsertExecutor::Next()");
+            }
+            delete[] key;
         }
 
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
+        
+        // MVCC: 创建插入的版本链信息
+        if (context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC && context_->txn_ != nullptr) {
+            CreateInsertVersionLink(rid_);
+        }
 
         // 记录INSERT操作到事务的write_set中以支持回滚
         if (context_->txn_ != nullptr) {
@@ -102,11 +124,12 @@ class InsertExecutor : public AbstractExecutor {
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
             char* key = new char[index.col_tot_len];
             int offset = 0;
-            for(size_t j = 0; j < index.col_num; ++j) {
+            for(size_t j = 0; j < static_cast<size_t>(index.col_num); ++j) {
                 memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
                 offset += index.cols[j].len;
             }
             ih->insert_entry(key, rid_, context_->txn_);
+            delete[] key;
         }
         return nullptr;
     }
