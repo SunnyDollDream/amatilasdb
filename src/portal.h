@@ -27,6 +27,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution/execution_sort.h"
 #include "execution/execution_limit.h"
 #include "execution/executor_aggregate.h"
+#include "execution/executor_filter.h"
 #include "common/common.h"
 
 typedef enum portalTag{
@@ -224,6 +225,9 @@ class Portal
                                                       x->agg_exprs_, x->group_by_cols_,
                                                       x->having_conds_, x->select_cols_,
                                                       x->has_group_by_, x->has_having_);
+        } else if(auto x = std::dynamic_pointer_cast<FilterPlan>(plan)) {
+            return std::make_unique<FilterExecutor>(convert_plan_executor(x->subplan_, context),
+                                                   x->conds_);
         }
         return nullptr;
     }
