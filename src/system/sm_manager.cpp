@@ -308,6 +308,16 @@ void SmManager::create_index(const std::string &tab_name,
   if (tab_meta.is_index(col_names)) {
     throw IndexExistsError(tab_name, col_names);
   }
+  
+  // 如果在事务中，记录CREATE_INDEX日志
+  if (context != nullptr && context->txn_ != nullptr) {
+    CreateIndexLogRecord create_index_log(context->txn_->get_transaction_id(), 
+                                          tab_name, col_names, 
+                                          context->txn_->get_prev_lsn());
+    lsn_t lsn = context->log_mgr_->add_log_to_buffer(&create_index_log);
+    context->txn_->set_prev_lsn(lsn);
+  }
+  
   std::vector<ColMeta> index_cols;
   for (const std::string &col_name : col_names)
     index_cols.emplace_back(*tab_meta.get_col(col_name));
@@ -358,6 +368,16 @@ void SmManager::drop_index(const std::string &tab_name,
   if (!ix_manager_->exists(tab_name, col_names)) {
     throw IndexNotFoundError(tab_name, col_names);
   }
+  
+  // 如果在事务中，记录DROP_INDEX日志
+  if (context != nullptr && context->txn_ != nullptr) {
+    DropIndexLogRecord drop_index_log(context->txn_->get_transaction_id(), 
+                                      tab_name, col_names, 
+                                      context->txn_->get_prev_lsn());
+    lsn_t lsn = context->log_mgr_->add_log_to_buffer(&drop_index_log);
+    context->txn_->set_prev_lsn(lsn);
+  }
+  
   std::string index_name = ix_manager_->get_index_name(tab_name, col_names);
   IxIndexHandle *index = ihs_.at(index_name).get();
   // 清除缓存
@@ -423,6 +443,20 @@ void SmManager::redo_index(const std::string &tab_name,
 
     // 删除旧的索引文件（如果存在）
     if (ix_manager_->exists(tab_name, col_names)) {
+      // 检查索引是否在ihs_中打开，如果是则先关闭
+      auto ihs_iter = ihs_.find(index_name);
+      if (ihs_iter != ihs_.end()) {
+        IxIndexHandle *index = ihs_iter->second.get();
+        // 清除缓存
+        for (int i = 0; i < index->get_pages_num(); i++) {
+          PageId page_id = {index->get_fd(), i};
+          while (buffer_pool_manager_->unpin_page(page_id, true))
+            ;
+          buffer_pool_manager_->delete_page(page_id);
+        }
+        ix_manager_->close_index(index);
+        ihs_.erase(ihs_iter);
+      }
       ix_manager_->destroy_index(tab_name, col_names);
     }
 

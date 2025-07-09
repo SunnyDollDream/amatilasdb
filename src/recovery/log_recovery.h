@@ -56,6 +56,8 @@ private:
   void undo_insert(InsertLogRecord *log_record);
   void undo_delete(DeleteLogRecord *log_record);
   void undo_update(UpdateLogRecord *log_record);
+  void undo_create_index(CreateIndexLogRecord *log_record);
+  void undo_drop_index(DropIndexLogRecord *log_record);
 
 private:
   LogBuffer buffer_;                       // 读入日志
@@ -83,4 +85,10 @@ private:
   
   // 重建所有表的索引
   void redo_indexes();
+  
+  // 处理单个日志记录用于分析阶段
+  void process_log_for_analyze(char* log_data, LogType log_type);
+  
+  // 处理单个日志记录用于重做阶段
+  void process_log_for_redo(char* log_data, LogType log_type);
 };

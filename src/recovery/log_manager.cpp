@@ -44,11 +44,14 @@ void LogManager::flush_log_to_disk() {
         return; // 缓冲区为空，无需刷盘
     }
     
+    // 记录刷盘前的最后一个LSN
+    lsn_t last_lsn_in_buffer = global_lsn_.load() - 1;
+    
     // 写入磁盘
     disk_manager_->write_log(log_buffer_.buffer_, log_buffer_.offset_);
     
-    // 更新持久化LSN
-    persist_lsn_ = global_lsn_.load() - 1;
+    // 更新持久化LSN为实际刷盘的最后一条日志的LSN
+    persist_lsn_ = last_lsn_in_buffer;
     
     // 清空缓冲区
     log_buffer_.offset_ = 0;
