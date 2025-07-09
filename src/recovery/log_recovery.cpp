@@ -28,109 +28,110 @@ void RecoveryManager::analyze() {
 
     // 使用分块读取避免内存分配问题
     const int CHUNK_SIZE = 64 * 1024; // 64KB chunks
-    char *chunk_buffer = new char[CHUNK_SIZE];
+    std::unique_ptr<char[]> chunk_buffer(new char[CHUNK_SIZE]);
     std::vector<char> log_data;
 
-    try {
-        // 分块读取整个日志文件
-        uint32_t bytes_read = 0;
-        while (bytes_read < log_file_size) {
-            uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
-                                           log_file_size - bytes_read);
-            disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
+    // 分块读取整个日志文件
+    uint32_t bytes_read = 0;
+    while (bytes_read < static_cast<uint32_t>(log_file_size)) {
+        uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
+                                       static_cast<uint32_t>(log_file_size) - bytes_read);
+        disk_manager_->read_log(chunk_buffer.get(), chunk_size, bytes_read);
 
-            // 将数据追加到vector中
-            log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
-            bytes_read += chunk_size;
+        // 将数据追加到vector中
+        log_data.insert(log_data.end(), chunk_buffer.get(), chunk_buffer.get() + chunk_size);
+        bytes_read += chunk_size;
+    }
+
+    // 现在处理日志记录
+    uint32_t offset = 0;
+    uint32_t log_data_size = static_cast<uint32_t>(log_data.size());
+    
+    while (offset < log_data_size) {
+        // 检查是否有足够的数据读取日志头
+        if (offset + OFFSET_LOG_TOT_LEN + sizeof(uint32_t) > log_data_size) {
+            break;
         }
+        
+        uint32_t log_len = *reinterpret_cast<uint32_t *>(
+                log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+        
+        // 边界检查：确保日志长度合理且不会越界
+        if (log_len == 0 || log_len > log_data_size || offset + log_len > log_data_size) {
+            break;
+        }
+        
+        LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
+                                                        OFFSET_LOG_TYPE);
 
-        delete[] chunk_buffer;
-
-        // 现在处理日志记录
-        uint32_t offset = 0;
-        while (offset < log_file_size) {
-            // 删除未使用的变量声明
-            LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
-                                                            OFFSET_LOG_TYPE);
-
-            switch (log_type) {
-                case LogType::BEGIN: {
-                    BeginLogRecord begin_record(INVALID_TXN_ID);
-                    begin_record.deserialize(log_data.data() + offset);
-                    active_txn_.insert(begin_record.log_tid_);
-                    lsn_mapping_[begin_record.lsn_] = begin_record.log_tid_;
-                    break;
-                }
-                case LogType::COMMIT: {
-                    CommitLogRecord commit_record(INVALID_TXN_ID);
-                    commit_record.deserialize(log_data.data() + offset);
-                    active_txn_.erase(commit_record.log_tid_);
-                    committed_txns_.insert(commit_record.log_tid_);
-                    lsn_mapping_[commit_record.lsn_] = commit_record.log_tid_;
-                    break;
-                }
-                case LogType::ABORT: {
-                    AbortLogRecord abort_record(INVALID_TXN_ID);
-                    abort_record.deserialize(log_data.data() + offset);
-                    active_txn_.erase(abort_record.log_tid_);
-                    lsn_mapping_[abort_record.lsn_] = abort_record.log_tid_;
-                    break;
-                }
-                case LogType::INSERT: {
-                    InsertLogRecord insert_record;
-                    insert_record.deserialize(log_data.data() + offset);
-                    lsn_mapping_[insert_record.lsn_] = insert_record.log_tid_;
-                    break;
-                }
-                case LogType::DELETE: {
-                    DeleteLogRecord delete_record;
-                    delete_record.deserialize(log_data.data() + offset);
-                    lsn_mapping_[delete_record.lsn_] = delete_record.log_tid_;
-                    break;
-                }
-                case LogType::UPDATE: {
-                    UpdateLogRecord update_record;
-                    update_record.deserialize(log_data.data() + offset);
-                    lsn_mapping_[update_record.lsn_] = update_record.log_tid_;
-                    break;
-                }
-                case LogType::STATIC_CHECKPOINT: {
-                    StaticCheckpointLogRecord checkpoint_record;
-                    checkpoint_record.deserialize(log_data.data() + offset);
-                    active_txn_.clear();
-                    lsn_mapping_.clear();
-                    dirty_page_table_.clear();
-                    lsn_mapping_[checkpoint_record.lsn_] = checkpoint_record.log_tid_;
-                    break;
-                }
-                case LogType::CREATE_INDEX: {
-                    CreateIndexLogRecord create_index_record;
-                    create_index_record.deserialize(log_data.data() + offset);
-                    lsn_mapping_[create_index_record.lsn_] = create_index_record.log_tid_;
-                    break;
-                }
-                case LogType::DROP_INDEX: {
-                    DropIndexLogRecord drop_index_record;
-                    drop_index_record.deserialize(log_data.data() + offset);
-                    lsn_mapping_[drop_index_record.lsn_] = drop_index_record.log_tid_;
-                    break;
-                }
-            }
-
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-            if (log_len == 0 || log_len > log_file_size) {
+        switch (log_type) {
+            case LogType::BEGIN: {
+                BeginLogRecord begin_record(INVALID_TXN_ID);
+                begin_record.deserialize(log_data.data() + offset);
+                active_txn_.insert(begin_record.log_tid_);
+                lsn_mapping_[begin_record.lsn_] = begin_record.log_tid_;
                 break;
             }
-            offset += log_len;
+            case LogType::COMMIT: {
+                CommitLogRecord commit_record(INVALID_TXN_ID);
+                commit_record.deserialize(log_data.data() + offset);
+                active_txn_.erase(commit_record.log_tid_);
+                committed_txns_.insert(commit_record.log_tid_);
+                lsn_mapping_[commit_record.lsn_] = commit_record.log_tid_;
+                break;
+            }
+            case LogType::ABORT: {
+                AbortLogRecord abort_record(INVALID_TXN_ID);
+                abort_record.deserialize(log_data.data() + offset);
+                active_txn_.erase(abort_record.log_tid_);
+                lsn_mapping_[abort_record.lsn_] = abort_record.log_tid_;
+                break;
+            }
+            case LogType::INSERT: {
+                InsertLogRecord insert_record;
+                insert_record.deserialize(log_data.data() + offset);
+                lsn_mapping_[insert_record.lsn_] = insert_record.log_tid_;
+                break;
+            }
+            case LogType::DELETE: {
+                DeleteLogRecord delete_record;
+                delete_record.deserialize(log_data.data() + offset);
+                lsn_mapping_[delete_record.lsn_] = delete_record.log_tid_;
+                break;
+            }
+            case LogType::UPDATE: {
+                UpdateLogRecord update_record;
+                update_record.deserialize(log_data.data() + offset);
+                lsn_mapping_[update_record.lsn_] = update_record.log_tid_;
+                break;
+            }
+            case LogType::STATIC_CHECKPOINT: {
+                StaticCheckpointLogRecord checkpoint_record;
+                checkpoint_record.deserialize(log_data.data() + offset);
+                // 静态检查点：保留检查点本身的映射，但清空其他状态
+                active_txn_.clear();
+                committed_txns_.clear();
+                dirty_page_table_.clear();
+                // 保留检查点记录的映射
+                lsn_mapping_.clear();
+                lsn_mapping_[checkpoint_record.lsn_] = checkpoint_record.log_tid_;
+                break;
+            }
+            case LogType::CREATE_INDEX: {
+                CreateIndexLogRecord create_index_record;
+                create_index_record.deserialize(log_data.data() + offset);
+                lsn_mapping_[create_index_record.lsn_] = create_index_record.log_tid_;
+                break;
+            }
+            case LogType::DROP_INDEX: {
+                DropIndexLogRecord drop_index_record;
+                drop_index_record.deserialize(log_data.data() + offset);
+                lsn_mapping_[drop_index_record.lsn_] = drop_index_record.log_tid_;
+                break;
+            }
         }
 
-    } catch (const std::bad_alloc &e) {
-        delete[] chunk_buffer;
-        throw;
-    } catch (const std::exception &e) {
-        delete[] chunk_buffer;
-        throw;
+        offset += log_len;
     }
 }
 
@@ -326,138 +327,93 @@ void RecoveryManager::redo() {
 
     // 使用分块读取避免内存分配问题
     const int CHUNK_SIZE = 64 * 1024; // 64KB chunks
-    char *chunk_buffer = new char[CHUNK_SIZE];
+    std::unique_ptr<char[]> chunk_buffer(new char[CHUNK_SIZE]);
     std::vector<char> log_data;
 
-    try {
-        // 分块读取整个日志文件
-        uint32_t bytes_read = 0;
-        while (bytes_read < log_file_size) {
-            uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
-                                           log_file_size - bytes_read);
-            disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
+    // 分块读取整个日志文件
+    uint32_t bytes_read = 0;
+    while (bytes_read < log_file_size) {
+        uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
+                                       log_file_size - bytes_read);
+        disk_manager_->read_log(chunk_buffer.get(), chunk_size, bytes_read);
 
-            // 将数据追加到vector中
-            log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
-            bytes_read += chunk_size;
+        // 将数据追加到vector中
+        log_data.insert(log_data.end(), chunk_buffer.get(), chunk_buffer.get() + chunk_size);
+        bytes_read += chunk_size;
+    }
+
+    // 重做已提交事务的数据操作
+    uint32_t offset = 0;
+    uint32_t log_data_size = static_cast<uint32_t>(log_data.size());
+    int redo_count = 0;
+    
+    while (offset < log_data_size) {
+        // 检查是否有足够的数据读取日志头
+        if (offset + OFFSET_LOG_TOT_LEN + sizeof(uint32_t) > log_data_size) {
+            break;
         }
-
-        delete[] chunk_buffer;
-
-        // 第一遍扫描：找出所有已提交的事务（使用analyze阶段收集的信息）
-        uint32_t offset = 0;
-        int log_record_count = 0;
-        while (offset < log_data.size()) {
-            LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
-                                                            OFFSET_LOG_TYPE);
-
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-
-            log_record_count++;
-
-            if (log_type == LogType::COMMIT) {
-                CommitLogRecord commit_record(INVALID_TXN_ID);
-                commit_record.deserialize(log_data.data() + offset);
-            }
-
-            if (log_len == 0 || log_len > log_data.size()) {
-                break;
-            }
-            offset += log_len;
+        
+        uint32_t log_len = *reinterpret_cast<uint32_t *>(
+                log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+        
+        // 边界检查：确保日志长度合理且不会越界
+        if (log_len == 0 || log_len > log_data_size || offset + log_len > log_data_size) {
+            break;
         }
+        
+        LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
+                                                        OFFSET_LOG_TYPE);
+        txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
+                                                        OFFSET_LOG_TID);
 
-        // 第二遍扫描：重做已提交事务的数据操作
-        offset = 0; // 重置offset开始第二遍扫描
-        int redo_count = 0;
-        log_record_count = 0;
-        while (offset < log_data.size()) { // 使用log_data.size()而不是log_file_size
-            LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
-                                                            OFFSET_LOG_TYPE);
-            txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
-                                                            OFFSET_LOG_TID);
-
-            log_record_count++;
-
-            if (committed_txns_.count(txn_id) > 0) {
-                switch (log_type) {
-                    case LogType::INSERT: {
-                        InsertLogRecord *insert_record = new InsertLogRecord();
-                        insert_record->deserialize(log_data.data() + offset);
-                        redo_insert(insert_record);
-                        delete insert_record;
-                        redo_count++;
-                        break;
-                    }
-                    case LogType::DELETE: {
-                        DeleteLogRecord *delete_record = new DeleteLogRecord();
-                        delete_record->deserialize(log_data.data() + offset);
-                        redo_delete(delete_record);
-                        delete delete_record;
-                        redo_count++;
-                        break;
-                    }
-                    case LogType::UPDATE: {
-                        UpdateLogRecord *update_record = new UpdateLogRecord();
-                        update_record->deserialize(log_data.data() + offset);
-                        redo_update(update_record);
-                        delete update_record;
-                        redo_count++;
-                        break;
-                    }
-                    case LogType::CREATE_INDEX: {
-                        CreateIndexLogRecord *create_index_record =
-                                new CreateIndexLogRecord();
-                        create_index_record->deserialize(log_data.data() + offset);
-                        std::string col_names_str = "";
-                        for (size_t i = 0; i < create_index_record->col_names_.size(); ++i) {
-                            if (i > 0)
-                                col_names_str += ",";
-                            col_names_str += create_index_record->col_names_[i];
-                        }
-                        is_need_redo_indexes_ = true;
-                        delete create_index_record;
-                        redo_count++;
-                        break;
-                    }
-                    case LogType::DROP_INDEX: {
-                        DropIndexLogRecord *drop_index_record = new DropIndexLogRecord();
-                        drop_index_record->deserialize(log_data.data() + offset);
-                        std::string col_names_str = "";
-                        for (size_t i = 0; i < drop_index_record->col_names_.size(); ++i) {
-                            if (i > 0)
-                                col_names_str += ",";
-                            col_names_str += drop_index_record->col_names_[i];
-                        }
-                        // DROP_INDEX在redo时不需要特殊处理，因为索引会在最后统一重建
-                        delete drop_index_record;
-                        redo_count++;
-                        break;
-                    }
-                    case LogType::BEGIN:
-                    case LogType::COMMIT:
-                    case LogType::ABORT:
-                    case LogType::STATIC_CHECKPOINT:
-                        break;
+        if (committed_txns_.count(txn_id) > 0) {
+            switch (log_type) {
+                case LogType::INSERT: {
+                    std::unique_ptr<InsertLogRecord> insert_record(new InsertLogRecord());
+                    insert_record->deserialize(log_data.data() + offset);
+                    redo_insert(insert_record.get());
+                    redo_count++;
+                    break;
                 }
-            } else {
-                printf("  -> Transaction %lu not committed, skipping\n", txn_id);
+                case LogType::DELETE: {
+                    std::unique_ptr<DeleteLogRecord> delete_record(new DeleteLogRecord());
+                    delete_record->deserialize(log_data.data() + offset);
+                    redo_delete(delete_record.get());
+                    redo_count++;
+                    break;
+                }
+                case LogType::UPDATE: {
+                    std::unique_ptr<UpdateLogRecord> update_record(new UpdateLogRecord());
+                    update_record->deserialize(log_data.data() + offset);
+                    redo_update(update_record.get());
+                    redo_count++;
+                    break;
+                }
+                case LogType::CREATE_INDEX: {
+                    std::unique_ptr<CreateIndexLogRecord> create_index_record(
+                            new CreateIndexLogRecord());
+                    create_index_record->deserialize(log_data.data() + offset);
+                    is_need_redo_indexes_ = true;
+                    redo_count++;
+                    break;
+                }
+                case LogType::DROP_INDEX: {
+                    std::unique_ptr<DropIndexLogRecord> drop_index_record(
+                            new DropIndexLogRecord());
+                    drop_index_record->deserialize(log_data.data() + offset);
+                    // DROP_INDEX在redo时不需要特殊处理，因为索引会在最后统一重建
+                    redo_count++;
+                    break;
+                }
+                case LogType::BEGIN:
+                case LogType::COMMIT:
+                case LogType::ABORT:
+                case LogType::STATIC_CHECKPOINT:
+                    break;
             }
-
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-            if (log_len == 0 || log_len > log_data.size()) {
-                break;
-            }
-            offset += log_len;
         }
 
-    } catch (const std::bad_alloc &e) {
-        delete[] chunk_buffer;
-        throw;
-    } catch (const std::exception &e) {
-        delete[] chunk_buffer;
-        throw;
+        offset += log_len;
     }
 }
 
@@ -478,141 +434,140 @@ void RecoveryManager::undo() {
 
     // 使用分块读取避免内存分配问题
     const int CHUNK_SIZE = 64 * 1024; // 64KB chunks
-    char *chunk_buffer = new char[CHUNK_SIZE];
+    std::unique_ptr<char[]> chunk_buffer(new char[CHUNK_SIZE]);
     std::vector<char> log_data;
 
-    try {
-        // 分块读取整个日志文件
-        uint32_t bytes_read = 0;
-        while (bytes_read < log_file_size) {
-            uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
-                                           log_file_size - bytes_read);
-            disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
+    // 分块读取整个日志文件
+    uint32_t bytes_read = 0;
+    while (bytes_read < log_file_size) {
+        uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
+                                       log_file_size - bytes_read);
+        disk_manager_->read_log(chunk_buffer.get(), chunk_size, bytes_read);
 
-            // 将数据追加到vector中
-            log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
-            bytes_read += chunk_size;
+        // 将数据追加到vector中
+        log_data.insert(log_data.end(), chunk_buffer.get(), chunk_buffer.get() + chunk_size);
+        bytes_read += chunk_size;
+    }
+
+    // 收集未完成事务的所有操作记录
+    std::vector<std::unique_ptr<LogRecord>> undo_records;
+
+    uint32_t offset = 0;
+    uint32_t log_data_size = static_cast<uint32_t>(log_data.size());
+    
+    while (offset < log_data_size) {
+        // 检查是否有足够的数据读取日志头
+        if (offset + OFFSET_LOG_TOT_LEN + sizeof(uint32_t) > log_data_size) {
+            break;
         }
-
-        delete[] chunk_buffer;
-
-        // 收集未完成事务的所有操作记录
-        std::vector<LogRecord *> undo_records;
-
-        uint32_t offset = 0;
-        while (offset < log_file_size) {
-            LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
-                                                            OFFSET_LOG_TYPE);
-            txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
-                                                            OFFSET_LOG_TID);
-
-            if (active_txn_.count(txn_id) > 0) {
-                switch (log_type) {
-                    case LogType::INSERT: {
-                        InsertLogRecord *insert_record = new InsertLogRecord();
-                        insert_record->deserialize(log_data.data() + offset);
-                        undo_records.push_back(insert_record);
-                        break;
-                    }
-                    case LogType::DELETE: {
-                        DeleteLogRecord *delete_record = new DeleteLogRecord();
-                        delete_record->deserialize(log_data.data() + offset);
-                        undo_records.push_back(delete_record);
-                        break;
-                    }
-                    case LogType::UPDATE: {
-                        UpdateLogRecord *update_record = new UpdateLogRecord();
-                        update_record->deserialize(log_data.data() + offset);
-                        undo_records.push_back(update_record);
-                        break;
-                    }
-                    case LogType::CREATE_INDEX: {
-                        CreateIndexLogRecord *create_index_record =
-                                new CreateIndexLogRecord();
-                        create_index_record->deserialize(log_data.data() + offset);
-                        undo_records.push_back(create_index_record);
-                        break;
-                    }
-                    case LogType::DROP_INDEX: {
-                        DropIndexLogRecord *drop_index_record = new DropIndexLogRecord();
-                        drop_index_record->deserialize(log_data.data() + offset);
-                        undo_records.push_back(drop_index_record);
-                        break;
-                    }
-                    case LogType::BEGIN:
-                    case LogType::COMMIT:
-                    case LogType::ABORT:
-                    case LogType::STATIC_CHECKPOINT:
-                        // 这些日志类型不需要收集到撤销记录中
-                        break;
-                }
-            }
-
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-            if (log_len == 0 || log_len > log_file_size) {
-                break;
-            }
-            offset += log_len;
+        
+        uint32_t log_len = *reinterpret_cast<uint32_t *>(
+                log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+        
+        // 边界检查：确保日志长度合理且不会越界
+        if (log_len == 0 || log_len > log_data_size || offset + log_len > log_data_size) {
+            break;
         }
+        
+        LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
+                                                        OFFSET_LOG_TYPE);
+        txn_id_t txn_id = *reinterpret_cast<txn_id_t *>(log_data.data() + offset +
+                                                        OFFSET_LOG_TID);
 
-        // 按LSN逆序回滚
-        std::sort(undo_records.begin(), undo_records.end(),
-                  [](const LogRecord *a, const LogRecord *b) {
-                      return a->lsn_ > b->lsn_;
-                  });
-
-        int undo_count = 0;
-        for (LogRecord *record: undo_records) {
-            switch (record->log_type_) {
+        if (active_txn_.count(txn_id) > 0) {
+            switch (log_type) {
                 case LogType::INSERT: {
-                    InsertLogRecord *insert_record = static_cast<InsertLogRecord *>(record);
-                    undo_insert(insert_record);
-                    undo_count++;
+                    std::unique_ptr<InsertLogRecord> insert_record(new InsertLogRecord());
+                    insert_record->deserialize(log_data.data() + offset);
+                    undo_records.push_back(std::move(insert_record));
                     break;
                 }
                 case LogType::DELETE: {
-                    DeleteLogRecord *delete_record = static_cast<DeleteLogRecord *>(record);
-                    undo_delete(delete_record);
-                    undo_count++;
+                    std::unique_ptr<DeleteLogRecord> delete_record(new DeleteLogRecord());
+                    delete_record->deserialize(log_data.data() + offset);
+                    undo_records.push_back(std::move(delete_record));
                     break;
                 }
                 case LogType::UPDATE: {
-                    UpdateLogRecord *update_record = static_cast<UpdateLogRecord *>(record);
-                    undo_update(update_record);
-                    undo_count++;
+                    std::unique_ptr<UpdateLogRecord> update_record(new UpdateLogRecord());
+                    update_record->deserialize(log_data.data() + offset);
+                    undo_records.push_back(std::move(update_record));
                     break;
                 }
                 case LogType::CREATE_INDEX: {
-                    CreateIndexLogRecord *create_index_record =
-                            static_cast<CreateIndexLogRecord *>(record);
-                    undo_create_index(create_index_record);
-                    undo_count++;
+                    std::unique_ptr<CreateIndexLogRecord> create_index_record(
+                            new CreateIndexLogRecord());
+                    create_index_record->deserialize(log_data.data() + offset);
+                    undo_records.push_back(std::move(create_index_record));
                     break;
                 }
                 case LogType::DROP_INDEX: {
-                    DropIndexLogRecord *drop_index_record =
-                            static_cast<DropIndexLogRecord *>(record);
-                    undo_drop_index(drop_index_record);
-                    undo_count++;
+                    std::unique_ptr<DropIndexLogRecord> drop_index_record(
+                            new DropIndexLogRecord());
+                    drop_index_record->deserialize(log_data.data() + offset);
+                    undo_records.push_back(std::move(drop_index_record));
                     break;
                 }
                 case LogType::BEGIN:
                 case LogType::COMMIT:
                 case LogType::ABORT:
                 case LogType::STATIC_CHECKPOINT:
-                    // 这些日志类型不需要撤销操作
+                    // 这些日志类型不需要收集到撤销记录中
                     break;
             }
-            delete record;
         }
 
-    } catch (const std::bad_alloc &e) {
-        delete[] chunk_buffer;
-        throw;
-    } catch (const std::exception &e) {
-        delete[] chunk_buffer;
-        throw;
+        offset += log_len;
+    }
+
+    // 按LSN逆序回滚
+    std::sort(undo_records.begin(), undo_records.end(),
+              [](const std::unique_ptr<LogRecord> &a, const std::unique_ptr<LogRecord> &b) {
+                  return a->lsn_ > b->lsn_;
+              });
+
+    int undo_count = 0;
+    for (auto &record: undo_records) {
+        switch (record->log_type_) {
+            case LogType::INSERT: {
+                InsertLogRecord *insert_record = static_cast<InsertLogRecord *>(record.get());
+                undo_insert(insert_record);
+                undo_count++;
+                break;
+            }
+            case LogType::DELETE: {
+                DeleteLogRecord *delete_record = static_cast<DeleteLogRecord *>(record.get());
+                undo_delete(delete_record);
+                undo_count++;
+                break;
+            }
+            case LogType::UPDATE: {
+                UpdateLogRecord *update_record = static_cast<UpdateLogRecord *>(record.get());
+                undo_update(update_record);
+                undo_count++;
+                break;
+            }
+            case LogType::CREATE_INDEX: {
+                CreateIndexLogRecord *create_index_record =
+                        static_cast<CreateIndexLogRecord *>(record.get());
+                undo_create_index(create_index_record);
+                undo_count++;
+                break;
+            }
+            case LogType::DROP_INDEX: {
+                DropIndexLogRecord *drop_index_record =
+                        static_cast<DropIndexLogRecord *>(record.get());
+                undo_drop_index(drop_index_record);
+                undo_count++;
+                break;
+            }
+            case LogType::BEGIN:
+            case LogType::COMMIT:
+            case LogType::ABORT:
+            case LogType::STATIC_CHECKPOINT:
+                // 这些日志类型不需要撤销操作
+                break;
+        }
     }
 }
 
@@ -654,7 +609,7 @@ lsn_t RecoveryManager::get_last_checkpoint_lsn() {
 
     // 从后往前扫描日志文件，查找最后一个检查点
     const int CHUNK_SIZE = 64 * 1024;
-    char *chunk_buffer = new char[CHUNK_SIZE];
+    std::unique_ptr<char[]> chunk_buffer(new char[CHUNK_SIZE]);
     std::vector<char> log_data;
 
     try {
@@ -663,18 +618,30 @@ lsn_t RecoveryManager::get_last_checkpoint_lsn() {
         while (bytes_read < log_file_size) {
             uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
                                            log_file_size - bytes_read);
-            disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
-            log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
+            disk_manager_->read_log(chunk_buffer.get(), chunk_size, bytes_read);
+            log_data.insert(log_data.end(), chunk_buffer.get(), chunk_buffer.get() + chunk_size);
             bytes_read += chunk_size;
         }
-
-        delete[] chunk_buffer;
 
         // 从后往前扫描查找最后一个检查点
         lsn_t last_checkpoint_lsn = INVALID_LSN;
         uint32_t offset = 0;
+        uint32_t log_data_size = static_cast<uint32_t>(log_data.size());
 
-        while (offset < log_file_size) {
+        while (offset < log_data_size) {
+            // 检查是否有足够的数据读取日志头
+            if (offset + OFFSET_LOG_TOT_LEN + sizeof(uint32_t) > log_data_size) {
+                break;
+            }
+            
+            uint32_t log_len = *reinterpret_cast<uint32_t *>(
+                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+            
+            // 边界检查：确保日志长度合理且不会越界
+            if (log_len == 0 || log_len > log_data_size || offset + log_len > log_data_size) {
+                break;
+            }
+            
             LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
                                                             OFFSET_LOG_TYPE);
 
@@ -684,18 +651,12 @@ lsn_t RecoveryManager::get_last_checkpoint_lsn() {
                 last_checkpoint_lsn = checkpoint_record.lsn_;
             }
 
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-            if (log_len == 0 || log_len > log_file_size) {
-                break;
-            }
             offset += log_len;
         }
 
         return last_checkpoint_lsn;
 
     } catch (const std::exception &e) {
-        delete[] chunk_buffer;
         return INVALID_LSN;
     }
 }
@@ -716,7 +677,7 @@ void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
     }
 
     const int CHUNK_SIZE = 64 * 1024;
-    char *chunk_buffer = new char[CHUNK_SIZE];
+    std::unique_ptr<char[]> chunk_buffer(new char[CHUNK_SIZE]);
     std::vector<char> log_data;
 
     try {
@@ -725,18 +686,30 @@ void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
         while (bytes_read < log_file_size) {
             uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
                                            log_file_size - bytes_read);
-            disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
-            log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
+            disk_manager_->read_log(chunk_buffer.get(), chunk_size, bytes_read);
+            log_data.insert(log_data.end(), chunk_buffer.get(), chunk_buffer.get() + chunk_size);
             bytes_read += chunk_size;
         }
 
-        delete[] chunk_buffer;
-
         // 从指定LSN开始分析
         uint32_t offset = 0;
+        uint32_t log_data_size = static_cast<uint32_t>(log_data.size());
         bool found_start = false;
 
-        while (offset < log_file_size) {
+        while (offset < log_data_size) {
+            // 检查是否有足够的数据读取日志头
+            if (offset + OFFSET_LOG_TOT_LEN + sizeof(uint32_t) > log_data_size) {
+                break;
+            }
+            
+            uint32_t log_len = *reinterpret_cast<uint32_t *>(
+                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+            
+            // 边界检查：确保日志长度合理且不会越界
+            if (log_len == 0 || log_len > log_data_size || offset + log_len > log_data_size) {
+                break;
+            }
+            
             LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
                                                             OFFSET_LOG_TYPE);
             lsn_t current_lsn =
@@ -814,16 +787,10 @@ void RecoveryManager::analyze_from_lsn(lsn_t start_lsn) {
                 }
             }
 
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-            if (log_len == 0 || log_len > log_file_size) {
-                break;
-            }
             offset += log_len;
         }
 
     } catch (const std::exception &e) {
-        delete[] chunk_buffer;
         throw;
     }
 }
@@ -839,7 +806,7 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
     }
 
     const int CHUNK_SIZE = 64 * 1024;
-    char *chunk_buffer = new char[CHUNK_SIZE];
+    std::unique_ptr<char[]> chunk_buffer(new char[CHUNK_SIZE]);
     std::vector<char> log_data;
 
     try {
@@ -848,19 +815,31 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
         while (bytes_read < log_file_size) {
             uint32_t chunk_size = std::min(static_cast<uint32_t>(CHUNK_SIZE),
                                            log_file_size - bytes_read);
-            disk_manager_->read_log(chunk_buffer, chunk_size, bytes_read);
-            log_data.insert(log_data.end(), chunk_buffer, chunk_buffer + chunk_size);
+            disk_manager_->read_log(chunk_buffer.get(), chunk_size, bytes_read);
+            log_data.insert(log_data.end(), chunk_buffer.get(), chunk_buffer.get() + chunk_size);
             bytes_read += chunk_size;
         }
 
-        delete[] chunk_buffer;
-
         // 从指定LSN开始重做
         uint32_t offset = 0;
+        uint32_t log_data_size = static_cast<uint32_t>(log_data.size());
         bool found_start = false;
         int redo_count = 0;
 
-        while (offset < log_file_size) {
+        while (offset < log_data_size) {
+            // 检查是否有足够的数据读取日志头
+            if (offset + OFFSET_LOG_TOT_LEN + sizeof(uint32_t) > log_data_size) {
+                break;
+            }
+            
+            uint32_t log_len = *reinterpret_cast<uint32_t *>(
+                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
+            
+            // 边界检查：确保日志长度合理且不会越界
+            if (log_len == 0 || log_len > log_data_size || offset + log_len > log_data_size) {
+                break;
+            }
+            
             LogType log_type = *reinterpret_cast<LogType *>(log_data.data() + offset +
                                                             OFFSET_LOG_TYPE);
             lsn_t current_lsn =
@@ -877,44 +856,40 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
 
                 switch (log_type) {
                     case LogType::INSERT: {
-                        InsertLogRecord *insert_record = new InsertLogRecord();
+                        std::unique_ptr<InsertLogRecord> insert_record(new InsertLogRecord());
                         insert_record->deserialize(log_data.data() + offset);
-                        redo_insert(insert_record);
-                        delete insert_record;
+                        redo_insert(insert_record.get());
                         redo_count++;
                         break;
                     }
                     case LogType::DELETE: {
-                        DeleteLogRecord *delete_record = new DeleteLogRecord();
+                        std::unique_ptr<DeleteLogRecord> delete_record(new DeleteLogRecord());
                         delete_record->deserialize(log_data.data() + offset);
-                        redo_delete(delete_record);
-                        delete delete_record;
+                        redo_delete(delete_record.get());
                         redo_count++;
                         break;
                     }
                     case LogType::UPDATE: {
-                        UpdateLogRecord *update_record = new UpdateLogRecord();
+                        std::unique_ptr<UpdateLogRecord> update_record(new UpdateLogRecord());
                         update_record->deserialize(log_data.data() + offset);
-                        redo_update(update_record);
-                        delete update_record;
+                        redo_update(update_record.get());
                         redo_count++;
                         break;
                     }
                     case LogType::CREATE_INDEX: {
-                        CreateIndexLogRecord *create_index_record =
-                                new CreateIndexLogRecord();
+                        std::unique_ptr<CreateIndexLogRecord> create_index_record(
+                                new CreateIndexLogRecord());
                         create_index_record->deserialize(log_data.data() + offset);
                         // CREATE_INDEX在redo时需要重新创建索引
                         is_need_redo_indexes_ = true;
-                        delete create_index_record;
                         redo_count++;
                         break;
                     }
                     case LogType::DROP_INDEX: {
-                        DropIndexLogRecord *drop_index_record = new DropIndexLogRecord();
+                        std::unique_ptr<DropIndexLogRecord> drop_index_record(
+                                new DropIndexLogRecord());
                         drop_index_record->deserialize(log_data.data() + offset);
                         // DROP_INDEX在redo时不需要特殊处理，因为索引会在最后统一重建
-                        delete drop_index_record;
                         redo_count++;
                         break;
                     }
@@ -926,16 +901,10 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
                 }
             }
 
-            uint32_t log_len = *reinterpret_cast<uint32_t *>(
-                    log_data.data() + offset + OFFSET_LOG_TOT_LEN);
-            if (log_len == 0 || log_len > log_file_size) {
-                break;
-            }
             offset += log_len;
         }
 
     } catch (const std::exception &e) {
-        delete[] chunk_buffer;
         throw;
     }
 }
