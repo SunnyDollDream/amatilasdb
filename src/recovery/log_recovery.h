@@ -17,78 +17,85 @@ See the Mulan PSL v2 for more details. */
 #include "transaction/transaction_manager.h"
 #include <set>
 #include <unordered_map>
-#include <map>
+#include <queue>
 
 class RedoLogsInPage {
 public:
-  RedoLogsInPage() { table_file_ = nullptr; }
-  RmFileHandle *table_file_;
-  std::vector<lsn_t> redo_logs_; // 在该page上需要redo的操作的lsn
+    RedoLogsInPage() { table_file_ = nullptr; }
+
+    RmFileHandle *table_file_;
+    std::vector<lsn_t> redo_logs_; // 在该page上需要redo的操作的lsn
 };
 
 class RecoveryManager {
 public:
-  RecoveryManager(DiskManager *disk_manager,
-                  BufferPoolManager *buffer_pool_manager, SmManager *sm_manager,
-                  LogManager *log_manager, TransactionManager *transaction_manager) 
-    : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), 
-      sm_manager_(sm_manager), log_manager_(log_manager), 
-      transaction_manager_(transaction_manager), transaction_(666) {
-  }
+    RecoveryManager(DiskManager *disk_manager,
+                    BufferPoolManager *buffer_pool_manager, SmManager *sm_manager,
+                    LogManager *log_manager, TransactionManager *transaction_manager)
+            : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager),
+              sm_manager_(sm_manager), log_manager_(log_manager),
+              transaction_manager_(transaction_manager), transaction_(666) {
+    }
 
-  void analyze();
-  void redo();
-  void undo();
+    void analyze();
 
-  // 基于静态检查点的恢复
-  void recover_from_checkpoint();
+    void redo();
 
-  // 获取最后一个检查点的LSN
-  lsn_t get_last_checkpoint_lsn();
+    void undo();
 
 private:
-  // Redo operations
-  void redo_insert(InsertLogRecord *log_record);
-  void redo_delete(DeleteLogRecord *log_record);
-  void redo_update(UpdateLogRecord *log_record);
+    LogBuffer buffer_;                       // 读入日志
+    DiskManager *disk_manager_;              // 用来读写文件
+    BufferPoolManager *buffer_pool_manager_; // 对页面进行读写
+    SmManager *sm_manager_;                  // 访问数据库元数据
+    LogManager *log_manager_;                // 日志管理器
+    TransactionManager *transaction_manager_; // 事务管理器
 
-  // Undo operations
-  void undo_insert(InsertLogRecord *log_record);
-  void undo_delete(DeleteLogRecord *log_record);
-  void undo_update(UpdateLogRecord *log_record);
-  void undo_create_index(CreateIndexLogRecord *log_record);
-  void undo_drop_index(DropIndexLogRecord *log_record);
+    /** Maintain active transactions and its corresponding latest lsn. */
+    std::unordered_map<txn_id_t, lsn_t> active_txn_;
+    /** Mapping the log sequence number to log file offset for undos. */
+    std::unordered_map<lsn_t, int> lsn_mapping_;
+    /** DPT for redo. */
+    std::deque<lsn_t> dirty_page_table_;
+    std::set<txn_id_t> committed_txns_;               // 已提交事务集合
 
-private:
-  LogBuffer buffer_;                       // 读入日志
-  DiskManager *disk_manager_;              // 用来读写文件
-  BufferPoolManager *buffer_pool_manager_; // 对页面进行读写
-  SmManager *sm_manager_;                  // 访问数据库元数据
-  LogManager *log_manager_;                // 日志管理器
-  TransactionManager *transaction_manager_; // 事务管理器
+    Transaction transaction_;                  // 用于索引重建的事务对象
 
-  std::unordered_map<txn_id_t, lsn_t> lsn_mapping_; // 事务ID到最后LSN的映射
-  std::set<txn_id_t> active_txn_;                   // 活跃事务集合
-  std::set<txn_id_t> committed_txns_;               // 已提交事务集合
-  std::map<PageId, lsn_t> dirty_page_table_;        // 脏页表
+    // 重建所有表的索引
+    void redo_indexes();
 
-  // 基于静态检查点的恢复相关
-  lsn_t checkpoint_start_lsn_ = INVALID_LSN; // 检查点开始的LSN
-  bool is_need_redo_indexes_ = false;        // 是否需要重建索引的标志
-  Transaction transaction_;                  // 用于索引重建的事务对象
+    // analyze阶段辅助函数
+    void analyze_begin(int pos);
 
-  // 从指定LSN开始分析日志
-  void analyze_from_lsn(lsn_t start_lsn);
+    void analyze_commit(int pos);
 
-  // 从指定LSN开始重做操作
-  void redo_from_lsn(lsn_t start_lsn);
-  
-  // 重建所有表的索引
-  void redo_indexes();
-  
-  // 处理单个日志记录用于分析阶段
-  void process_log_for_analyze(char* log_data, LogType log_type);
-  
-  // 处理单个日志记录用于重做阶段
-  void process_log_for_redo(char* log_data, LogType log_type);
+    void analyze_abort(int pos);
+
+    void analyze_insert(int pos);
+
+    void analyze_delete(int pos);
+
+    void analyze_update(int pos);
+
+    void analyze_static_checkpoint(int pos);
+
+    // redo阶段辅助函数
+    void redo_insert();
+
+    void redo_delete();
+
+    void redo_update();
+
+    // undo阶段辅助函数
+    lsn_t undo_begin();
+
+    lsn_t undo_commit();
+
+    lsn_t undo_abort();
+
+    lsn_t undo_insert(std::priority_queue<lsn_t> &pq);
+
+    lsn_t undo_delete(std::priority_queue<lsn_t> &pq);
+
+    lsn_t undo_update(std::priority_queue<lsn_t> &pq);
 };
