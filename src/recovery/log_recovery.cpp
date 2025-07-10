@@ -213,9 +213,60 @@ void RecoveryManager::analyze() {
     buffer_.offset_ = 0;
     memset(buffer_.buffer_, 0, LOG_BUFFER_SIZE);
 
-    int offset = 0;
+    // 首先扫描整个日志文件找到最后一个检查点
+    int checkpoint_offset = -1;
+    lsn_t last_checkpoint_lsn = INVALID_LSN;
+    int scan_offset = 0;
     int n;
-
+    
+    printf("[DEBUG] Starting checkpoint scan...\n");
+    
+    // 第一遍扫描：找到最后一个检查点
+    do {
+        n = disk_manager_->read_log(buffer_.buffer_ + buffer_.offset_, LOG_BUFFER_SIZE - buffer_.offset_, scan_offset);
+        
+        while (buffer_.offset_ < n) {
+            int pos = scan_offset + buffer_.offset_;
+            LogType *type = reinterpret_cast<LogType *>(buffer_.buffer_ + buffer_.offset_ + OFFSET_LOG_TYPE);
+            
+            if (*type == STATIC_CHECKPOINT) {
+                auto *log = new StaticCheckpointLogRecord;
+                log->deserialize(buffer_.buffer_ + buffer_.offset_);
+                checkpoint_offset = pos;
+                last_checkpoint_lsn = log->lsn_;
+                printf("[DEBUG] Found checkpoint at offset %d, LSN %d\n", checkpoint_offset, last_checkpoint_lsn);
+                delete log;
+            }
+            
+            // 移动到下一条日志记录
+            // 读取日志记录的长度字段（位于OFFSET_LOG_TOT_LEN处）
+            uint32_t log_len = *reinterpret_cast<const uint32_t *>(buffer_.buffer_ + buffer_.offset_ + OFFSET_LOG_TOT_LEN);
+            buffer_.offset_ += log_len;
+        }
+        
+        scan_offset += buffer_.offset_;
+        buffer_.offset_ = 0;
+        memset(buffer_.buffer_, 0, LOG_BUFFER_SIZE);
+        
+    } while (n > 0);
+    
+    // 确定开始分析的位置
+    int start_offset = 0;
+    if (checkpoint_offset != -1) {
+        start_offset = checkpoint_offset;
+        log_manager_->set_checkpoint_lsn(last_checkpoint_lsn);
+        printf("[DEBUG] Starting recovery from checkpoint at offset %d, LSN %d\n", start_offset, last_checkpoint_lsn);
+    } else {
+        printf("[DEBUG] No checkpoint found, performing full recovery\n");
+    }
+    
+    // 重置缓冲区
+    buffer_.offset_ = 0;
+    memset(buffer_.buffer_, 0, LOG_BUFFER_SIZE);
+    
+    // 第二遍扫描：从检查点（或开头）开始分析
+    int offset = start_offset;
+    
     do {
         n = disk_manager_->read_log(buffer_.buffer_ + buffer_.offset_, LOG_BUFFER_SIZE - buffer_.offset_, offset);
 
@@ -253,9 +304,11 @@ void RecoveryManager::analyze() {
 
         offset += buffer_.offset_;
         buffer_.offset_ = 0;
-        memset(buffer_.buffer_, 0, sizeof(LOG_BUFFER_SIZE));
+        memset(buffer_.buffer_, 0, LOG_BUFFER_SIZE);
 
     } while (n > 0);
+    
+    printf("[DEBUG] Analysis complete. Last checkpoint LSN: %d\n", log_manager_->get_checkpoint_lsn());
 }
 
 /**
