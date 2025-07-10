@@ -49,7 +49,7 @@ class QlManager {
     void run_dml(std::unique_ptr<AbstractExecutor> exec);
     
 private:
-    std::string format_explain_plan(std::shared_ptr<Plan> plan, int depth);
+    std::string format_explain_plan(std::shared_ptr<Plan> plan, int depth, const std::map<std::string, std::string>& table_aliases = {});
     void collect_table_names(std::shared_ptr<Plan> plan, std::set<std::string>& table_set);
-    void collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<std::string>& conditions);
+    void collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<std::string>& conditions, const std::map<std::string, std::string>& table_aliases = {}, bool only_current_level = false);
 };

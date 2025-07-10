@@ -73,6 +73,15 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         }
         // 处理where条件
         get_clause(x->conds, query->conds);
+        
+        // 处理JOIN条件 - 将jointree中的连接条件添加到query->conds中
+        for (const auto& join_expr : x->jointree) {
+            std::vector<Condition> join_conds;
+            get_clause(join_expr->conds, join_conds);
+            // 将连接条件添加到总条件列表中
+            query->conds.insert(query->conds.end(), join_conds.begin(), join_conds.end());
+        }
+        
         check_clause(query->tables, query->conds, query->table_aliases);
     } else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse)) {
         // 2t 实现update语法分析///////////////////////////

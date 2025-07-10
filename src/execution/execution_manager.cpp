@@ -166,7 +166,7 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
         }
 
     } else if (auto x = std::dynamic_pointer_cast<ExplainPlan>(plan)) {
-        std::string explain_output = format_explain_plan(x->subplan_, 0);
+        std::string explain_output = format_explain_plan(x->subplan_, 0, x->table_aliases_);
 
         memcpy(context->data_send_ + *(context->offset_), explain_output.c_str(), explain_output.length());
         *(context->offset_) += explain_output.length();
@@ -260,7 +260,7 @@ void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec){
 }
 
 // 格式化EXPLAIN输出
-std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth) {
+std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth, const std::map<std::string, std::string>& table_aliases) {
     std::string indent(depth, '\t');
     std::string result;
     
@@ -272,6 +272,7 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
         case T_SeqScan:
         case T_IndexScan: {
             auto scan_plan = std::dynamic_pointer_cast<ScanPlan>(plan);
+            // 使用原表名，不进行别名替换
             result += indent + "Scan(table=" + scan_plan->tab_name_ + ")\n";
             break;
         }
@@ -286,16 +287,16 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             std::vector<std::string> tables(table_set.begin(), table_set.end());
             std::sort(tables.begin(), tables.end());
             
-            result += indent + "Join(tables=[";
-            for (size_t i = 0; i < tables.size(); ++i) {
+            result += indent + "Join(tables=[";            for (size_t i = 0; i < tables.size(); ++i) {
                 if (i > 0) result += ",";
+                // 使用原表名显示
                 result += tables[i];
             }
             result += "],condition=[";
             
-            // 收集所有连接条件
+            // 收集当前层级的连接条件（不递归）
             std::vector<std::string> conditions;
-            collect_join_conditions(join_plan, conditions);
+            collect_join_conditions(join_plan, conditions, table_aliases, true);
             std::sort(conditions.begin(), conditions.end());
             
             for (size_t i = 0; i < conditions.size(); ++i) {
@@ -304,8 +305,8 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             }
             result += "])\n";
             
-            result += format_explain_plan(join_plan->left_, depth + 1);
-            result += format_explain_plan(join_plan->right_, depth + 1);
+            result += format_explain_plan(join_plan->left_, depth + 1, table_aliases);
+            result += format_explain_plan(join_plan->right_, depth + 1, table_aliases);
             break;
         }
         case T_Filter: {
@@ -316,7 +317,15 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             for (const auto& cond : filter_plan->conds_) {
                 std::string condition_str;
                 if (!cond.lhs_col.tab_name.empty()) {
-                    condition_str += cond.lhs_col.tab_name + ".";
+                    // 使用别名替换表名
+                    std::string lhs_table = cond.lhs_col.tab_name;
+                    for (const auto& alias_pair : table_aliases) {
+                        if (alias_pair.second == lhs_table) {
+                            lhs_table = alias_pair.first;
+                            break;
+                        }
+                    }
+                    condition_str += lhs_table + ".";
                 }
                 condition_str += cond.lhs_col.col_name;
                 
@@ -336,7 +345,15 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
                     }
                 } else {
                     if (!cond.rhs_col.tab_name.empty()) {
-                        condition_str += cond.rhs_col.tab_name + ".";
+                        // 使用别名替换表名
+                        std::string rhs_table = cond.rhs_col.tab_name;
+                        for (const auto& alias_pair : table_aliases) {
+                            if (alias_pair.second == rhs_table) {
+                                rhs_table = alias_pair.first;
+                                break;
+                            }
+                        }
+                        condition_str += rhs_table + ".";
                     }
                     condition_str += cond.rhs_col.col_name;
                 }
@@ -350,7 +367,7 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             }
             result += "])\n";
             
-            result += format_explain_plan(filter_plan->subplan_, depth + 1);
+            result += format_explain_plan(filter_plan->subplan_, depth + 1, table_aliases);
             break;
         }
         case T_Projection: {
@@ -363,7 +380,20 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             } else {
                 std::vector<std::string> col_names;
                 for (const auto& col : proj_plan->sel_cols_) {
-                    std::string full_name = col.tab_name.empty() ? col.col_name : col.tab_name + "." + col.col_name;
+                    std::string full_name;
+                    if (col.tab_name.empty()) {
+                        full_name = col.col_name;
+                    } else {
+                        // 使用别名替换表名
+                        std::string display_table = col.tab_name;
+                        for (const auto& alias_pair : table_aliases) {
+                            if (alias_pair.second == col.tab_name) {
+                                display_table = alias_pair.first;
+                                break;
+                            }
+                        }
+                        full_name = display_table + "." + col.col_name;
+                    }
                     col_names.push_back(full_name);
                 }
                 std::sort(col_names.begin(), col_names.end());
@@ -375,7 +405,7 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             }
             result += "])\n";
             
-            result += format_explain_plan(proj_plan->subplan_, depth + 1);
+            result += format_explain_plan(proj_plan->subplan_, depth + 1, table_aliases);
             break;
         }
         default:
@@ -402,26 +432,51 @@ void QlManager::collect_table_names(std::shared_ptr<Plan> plan, std::set<std::st
 }
 
 // 辅助函数：收集连接条件
-void QlManager::collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<std::string>& conditions) {
+void QlManager::collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<std::string>& conditions, const std::map<std::string, std::string>& table_aliases, bool only_current_level) {
     if (!plan) return;
     
     if (auto join_plan = std::dynamic_pointer_cast<JoinPlan>(plan)) {
         for (const auto& cond : join_plan->conds_) {
-            std::string condition_str = cond.lhs_col.tab_name + "." + cond.lhs_col.col_name;
+            // 使用别名替换表名，与SQL语句保持一致
+            std::string lhs_table = cond.lhs_col.tab_name;
+            std::string rhs_table = cond.rhs_col.tab_name;
+            
+            // 查找并使用别名
+            for (const auto& alias_pair : table_aliases) {
+                if (alias_pair.second == lhs_table) {
+                    lhs_table = alias_pair.first;
+                    break;
+                }
+            }
+            for (const auto& alias_pair : table_aliases) {
+                if (alias_pair.second == rhs_table) {
+                    rhs_table = alias_pair.first;
+                    break;
+                }
+            }
+            
+            std::string condition_str = lhs_table + "." + cond.lhs_col.col_name;
             condition_str += (cond.op == OP_EQ ? "=" :
                              cond.op == OP_NE ? "<>" :
                              cond.op == OP_LT ? "<" :
                              cond.op == OP_GT ? ">" :
                              cond.op == OP_LE ? "<=" : ">=");
-            condition_str += cond.rhs_col.tab_name + "." + cond.rhs_col.col_name;
+            condition_str += rhs_table + "." + cond.rhs_col.col_name;
             conditions.push_back(condition_str);
         }
         
-        collect_join_conditions(join_plan->left_, conditions);
-        collect_join_conditions(join_plan->right_, conditions);
+        // 如果only_current_level为true，则不递归收集子节点的条件
+        if (!only_current_level) {
+            collect_join_conditions(join_plan->left_, conditions, table_aliases, false);
+            collect_join_conditions(join_plan->right_, conditions, table_aliases, false);
+        }
     } else if (auto proj_plan = std::dynamic_pointer_cast<ProjectionPlan>(plan)) {
-        collect_join_conditions(proj_plan->subplan_, conditions);
+        if (!only_current_level) {
+            collect_join_conditions(proj_plan->subplan_, conditions, table_aliases, false);
+        }
     } else if (auto filter_plan = std::dynamic_pointer_cast<FilterPlan>(plan)) {
-        collect_join_conditions(filter_plan->subplan_, conditions);
+        if (!only_current_level) {
+            collect_join_conditions(filter_plan->subplan_, conditions, table_aliases, false);
+        }
     }
 }

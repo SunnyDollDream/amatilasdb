@@ -307,10 +307,12 @@ public:
 class ExplainPlan : public Plan {
 public:
     std::shared_ptr<Plan> subplan_;
+    std::map<std::string, std::string> table_aliases_;
     
-    ExplainPlan(std::shared_ptr<Plan> subplan) {
+    ExplainPlan(std::shared_ptr<Plan> subplan, const std::map<std::string, std::string>& table_aliases = {}) {
         tag = T_Explain;
         subplan_ = std::move(subplan);
+        table_aliases_ = table_aliases;
     }
     ~ExplainPlan(){}
 };
