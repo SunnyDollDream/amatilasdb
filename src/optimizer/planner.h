@@ -58,6 +58,12 @@ class Planner {
     std::shared_ptr<Query> optimize_redundant_conditions(std::shared_ptr<Query> query, Context *context);
     std::shared_ptr<Query> optimize_projection_pushdown(std::shared_ptr<Query> query, Context *context);
     std::shared_ptr<Query> optimize_join_reordering(std::shared_ptr<Query> query, Context *context);
+    
+    // 物理优化辅助函数
+    std::shared_ptr<Plan> add_filter_nodes(std::shared_ptr<Plan> plan, std::shared_ptr<Query> query);
+    std::shared_ptr<Plan> add_filter_nodes_recursive(std::shared_ptr<Plan> plan, std::shared_ptr<Query> query);
+    std::shared_ptr<Plan> add_projection_nodes(std::shared_ptr<Plan> plan, std::shared_ptr<Query> query);
+    std::shared_ptr<Plan> add_projection_nodes_recursive(std::shared_ptr<Plan> plan, std::shared_ptr<Query> query);
 
     // int get_indexNo(std::string tab_name, std::vector<Condition> curr_conds);
     bool get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<Condition>& ret_conds, std::vector<std::string>& index_col_names);
