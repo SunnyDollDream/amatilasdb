@@ -497,6 +497,7 @@ void SmManager::redo_index(const std::string &tab_name,
     // 将索引句柄加入到索引句柄映射中
     ihs_.emplace(index_name, std::move(index));
 
+    flush_meta();
     printf("    Successfully rebuilt index: %s\n", index_name.c_str());
   } catch (const std::exception &e) {
     printf("    Failed to rebuild index %s: %s\n", index_name.c_str(),

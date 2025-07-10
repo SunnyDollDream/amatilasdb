@@ -802,6 +802,8 @@ void RecoveryManager::undo_create_index(CreateIndexLogRecord *log_record) {
             });
         if (index_iter != tab.indexes.end()) {
           tab.indexes.erase(index_iter);
+          // 持久化元数据更改
+          sm_manager_->flush_meta();
         }
       }
     }
@@ -852,6 +854,8 @@ void RecoveryManager::undo_drop_index(DropIndexLogRecord *log_record) {
     index_meta.col_tot_len = col_tot_len;
     
     const_cast<TabMeta &>(table_meta).indexes.emplace_back(index_meta);
+    // 持久化元数据更改
+    sm_manager_->flush_meta();
 
     std::unique_ptr<Context> context(
         new Context(nullptr, nullptr, &transaction_));
