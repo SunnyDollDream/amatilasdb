@@ -274,41 +274,52 @@ struct SetClause {
         : lhs(lhs_col), rhs(rhs_val), is_expr_(false), is_add(is_add_flag) {}
 };
 
-// MVCC相关数据结构
-
-/* 版本记录，用于MVCC版本链 */
+//-------------------------- MVCC-------------------------------------
+//版本链拉出来方便管理
 struct UndoLog
 {
-    WType type_;                                     // 操作类型：INSERT/DELETE/UPDATE
-    timestamp_t ts_;                                 // 创建此版本的事务时间戳
-    txn_id_t txn_id_;                               // 创建此版本的事务ID
-    Rid rid_;                                       // 记录位置
-    std::shared_ptr<RmRecord> value_;               // 版本值（使用智能指针管理内存）
-    std::shared_ptr<UndoLog> prev_version_;         // 指向前一个版本的UndoLog
-
-    UndoLog() = default;
+    // 操作类型：INSERT/DELETE/UPDATE，标识创建此版本的操作
+    WType type_;                                     
+    // 创建此版本的事务时间戳，用于版本可见性判断
+    timestamp_t ts_;                  
+    // 创建此版本的事务ID，用于事务隔离和冲突检测               
+    txn_id_t txn_id_;                               
+    // 记录位置标识符，指向磁盘上的物理位置
+    Rid rid_;                                    
+    // 版本值（使用智能指针管理内存），存储记录的实际数据
+    std::shared_ptr<RmRecord> value_;             
+    // 指向前一个版本的UndoLog，形成版本链
+    std::shared_ptr<UndoLog> prev_version_;        
 
     UndoLog(WType type, timestamp_t ts, txn_id_t txn_id, const Rid &rid, const RmRecord &val)
         : type_(type), ts_(ts), txn_id_(txn_id), rid_(rid), prev_version_(nullptr) 
     {
-        // 安全地创建RmRecord的副本
+        // 使用智能指针管理RmRecord的内存，确保自动释放和共享所有权
         value_ = std::make_shared<RmRecord>(val);
     }
-    
-    // 提供访问器方法
+    UndoLog() = default;
+
+ 
+
+   //获取记录值的常量引用
     const RmRecord& get_value() const { return *value_; }
     RmRecord& get_value() { return *value_; }
 };
 
-/* 版本链管理器 */
+
+
 class VersionChain
 {
 public:
-    std::shared_ptr<UndoLog> head_; // 版本链头部（最新版本）
-    std::mutex chain_latch_;        // 版本链锁
+
+   //头指针，指向最新的版本
+    std::shared_ptr<UndoLog> head_; 
+    std::mutex chain_latch_;        
 
     VersionChain() : head_(nullptr) {}
 
+ 
+     //向版本链头部插入新版本
     void insert_version(std::shared_ptr<UndoLog> new_version)
     {
         std::lock_guard<std::mutex> lock(chain_latch_);
@@ -316,100 +327,132 @@ public:
         head_ = new_version;
     }
 
+   
+   //获取指定时间戳之前的所有版本日志
     std::vector<UndoLog> get_undo_logs_until_timestamp(timestamp_t read_ts, txn_id_t reader_txn_id)
     {
         std::lock_guard<std::mutex> lock(chain_latch_);
-        std::vector<UndoLog> result;
-        auto current = head_;
+        std::vector<UndoLog> version_list;
+        auto current_version = head_;
 
-        bool return_all = (read_ts == UINT64_MAX);
-        while (current != nullptr) {
-            if (return_all) {
-                // 写操作冲突检测需要看到所有版本
-                result.push_back(*current);
+        bool is_conflict_detection_mode = (read_ts == UINT64_MAX);
+        while (current_version != nullptr) {
+            if (is_conflict_detection_mode) {
+               
+                version_list.push_back(*current_version);
             } else {
-                // READER 视图：只返回自己的版本，其他版本的可见性在get_record中判断
-                if (current->txn_id_ == reader_txn_id) {
-                    result.push_back(*current);
+                if (current_version->txn_id_ == reader_txn_id) {
+                    version_list.push_back(*current_version);
                 } else {
-                    // 对于其他事务的版本，也需要返回以便在get_record中进行可见性判断
-                    result.push_back(*current);
+                    version_list.push_back(*current_version);
                 }
             }
-            current = current->prev_version_;
+            current_version = current_version->prev_version_;
         }
 
-        return result;
+        return version_list;
     }
 
-    // 新增：根据读时间戳和活跃事务集返回可见版本
+   
+   //获取对指定事务可见的版本
     std::optional<UndoLog> get_visible_version(timestamp_t read_ts, txn_id_t reader_txn_id, const std::unordered_set<txn_id_t> &active_txns)
     {
         std::lock_guard<std::mutex> lock(chain_latch_);
-        auto current = head_;
-        while (current != nullptr)
+        auto current_version = head_;
+        while (current_version != nullptr)
         {
-            // 1. 版本由已提交事务产生，且ts <= read_ts，且创建该版本的事务不再活跃
-            // 2. 或者是本事务自己未提交的版本
-            if ((current->ts_ <= read_ts && !active_txns.count(current->txn_id_)) ||
-                (current->txn_id_ == reader_txn_id))
+            // MVCC可见性规则：
+            // 版本由已提交事务产生，且时间戳在快照范围内
+            // 读取自己的修改
+            if ((current_version->ts_ <= read_ts && !active_txns.count(current_version->txn_id_)) ||
+                (current_version->txn_id_ == reader_txn_id))
             {
-                return *current;
+                return *current_version;
             }
-            current = current->prev_version_;
+            current_version = current_version->prev_version_;
         }
+        // 没有找到可见版本
         return std::nullopt;
     }
 };
 
-/* MVCC管理器 */
+//MVCC管理器
 class MVCCManager
 {
 private:
-    std::unordered_map<int64_t, std::shared_ptr<VersionChain>> version_chains_; // rid -> 版本链
+    std::unordered_map<int64_t, std::shared_ptr<VersionChain>> version_chains_; 
     std::mutex manager_latch_;
-    std::atomic<timestamp_t> last_committed_ts_{0}; // 最后提交的时间戳
-    std::atomic<timestamp_t> next_ts_{1};           // 全局时间戳计数器
-    std::unordered_set<txn_id_t> active_txns_;      // 活跃事务集合
+    std::atomic<timestamp_t> last_committed_ts_{0}; 
+    std::atomic<timestamp_t> next_ts_{1};          
+    std::unordered_set<txn_id_t> active_txns_;      
 
 public:
+    //拿manager的实例
     static MVCCManager &get_instance()
     {
         static MVCCManager instance;
         return instance;
     }
 
+  
+    // 向指定记录的版本链中添加新版本
     void add_version(const Rid &rid, int fd, std::shared_ptr<UndoLog> undo_log);
+    
+  
+   // 获取指定记录在给定时间戳之前的所有版本日志
     std::vector<UndoLog> get_undo_logs(const Rid &rid, int fd, timestamp_t read_ts, txn_id_t reader_txn_id);
-    void update_last_committed_ts(timestamp_t ts);
+    
+
+    //更新最后提交的事务时间戳
+
+    void update_last_committed_ts(timestamp_t commit_timestamp);
+    
+ 
+    // 获取最后提交的事务时间戳
     timestamp_t get_last_committed_ts();
+    
+ 
+    // 获取下一个可用的全局时间戳
     timestamp_t get_next_timestamp();
-    void assign_commit_timestamp(txn_id_t txn_id, timestamp_t commit_ts);
+    
+    //为事务分配提交时间戳
+    void assign_commit_timestamp(txn_id_t txn_id, timestamp_t commit_timestamp);
+    
+
+    // 将事务add到活跃事务集合
     void add_active_txn(txn_id_t txn_id);
+    
+    void rollback_transaction(txn_id_t txn_id);                          
+    std::vector<std::pair<Rid, int>> get_inserted_rids(txn_id_t txn_id); 
+    void cleanup_version_chains(timestamp_t current_ts); 
+   //活跃事务集合中remove事务
     void remove_active_txn(txn_id_t txn_id);
     bool is_txn_active(txn_id_t txn_id);
-    std::unordered_set<txn_id_t> get_active_txns(); // 获取活跃事务集合的副本
-    std::shared_ptr<VersionChain> get_version_chain(const Rid &rid, int fd); // 获取版本链
-    void rollback_transaction(txn_id_t txn_id);                          // 回滚指定事务的所有版本
-    std::vector<std::pair<Rid, int>> get_inserted_rids(txn_id_t txn_id); // 获取事务插入的所有RID
-    void cleanup_version_chains(timestamp_t current_ts);                 // 清理版本链中的旧版本
+
+
+    std::unordered_set<txn_id_t> get_active_txns(); 
+    std::shared_ptr<VersionChain> get_version_chain(const Rid &rid, int fd); 
+               
 
 private:
+
+   //将记录标识符和文件描述符转换为唯一的64位键值
     int64_t rid_to_key(const Rid &rid, int fd)
     {
-        // 使用fd、page_no和slot_no组合生成唯一key
-        // 高16位：fd，中间32位：page_no，低16位：slot_no
         return (static_cast<int64_t>(fd) << 48) |
                (static_cast<int64_t>(rid.page_no) << 16) |
                static_cast<int64_t>(rid.slot_no);
     }
 };
 
-// MVCC相关函数声明
+
+// 根据基础元组和撤销日志重构指定版本的元组
 auto ReconstructTuple(const TabMeta *schema, const RmRecord &base_tuple, const TupleMeta &base_meta,
                       const std::vector<UndoLog> &undo_logs) -> std::optional<RmRecord>;
 
+//计算值
+Value evaluate_expr(const ExprNode *expr, const RmRecord *record, const std::vector<ColMeta> &cols);
+//检测是写写冲突
 auto IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool;
 
-// 值表达式计算
-Value evaluate_expr(const ExprNode *expr, const RmRecord *record, const std::vector<ColMeta> &cols);
+

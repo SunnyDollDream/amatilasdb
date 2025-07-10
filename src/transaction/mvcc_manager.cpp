@@ -5,59 +5,88 @@
 #include <stdexcept>
 #include <unordered_map>
 
-// MVCC管理器实现
-void MVCCManager::add_version(const Rid &rid, int fd,
-                              std::shared_ptr<UndoLog> undo_log) {
-  std::lock_guard<std::mutex> lock(manager_latch_);
-  int64_t key = rid_to_key(rid, fd);
 
-  if (version_chains_.find(key) == version_chains_.end()) {
-    version_chains_[key] = std::make_shared<VersionChain>();
-  }
 
-  version_chains_[key]->insert_version(undo_log);
-}
 
+//获取记录的undo日志列表
 std::vector<UndoLog> MVCCManager::get_undo_logs(const Rid &rid, int fd,
                                                 timestamp_t read_ts,
                                                 txn_id_t reader_txn_id) {
   std::lock_guard<std::mutex> lock(manager_latch_);
-  int64_t key = rid_to_key(rid, fd);
+  int64_t version_key = rid_to_key(rid, fd);
 
-  if (version_chains_.find(key) == version_chains_.end()) {
+  // 检查是否存在该记录的版本链
+  if (version_chains_.find(version_key) == version_chains_.end()) {
     return {};
   }
 
-  return version_chains_[key]->get_undo_logs_until_timestamp(read_ts,
+  // 从版本链中获取指定时间戳之前的undo日志
+  return version_chains_[version_key]->get_undo_logs_until_timestamp(read_ts,
                                                              reader_txn_id);
 }
 
+
+
+ //为记录添加新的版本信息
+
+void MVCCManager::add_version(const Rid &rid, int fd,
+                              std::shared_ptr<UndoLog> undo_log) {
+  std::lock_guard<std::mutex> lock(manager_latch_);
+  int64_t version_key = rid_to_key(rid, fd);
+
+  // 如果该记录的版本链不存在，则创建新的版本链
+  if (version_chains_.find(version_key) == version_chains_.end()) {
+    version_chains_[version_key] = std::make_shared<VersionChain>();
+  }
+
+  version_chains_[version_key]->insert_version(undo_log);
+}
+
+timestamp_t MVCCManager::get_next_timestamp() { return next_ts_.fetch_add(1); }
+
 void MVCCManager::update_last_committed_ts(timestamp_t ts) {
   last_committed_ts_.store(ts);
+}
+
+
+void MVCCManager::assign_commit_timestamp(txn_id_t txn_id,
+                                          timestamp_t commit_ts) {
+  std::lock_guard<std::mutex> lock(manager_latch_);
+
+  // 更新所有属于该事务的版本的时间戳，
+  for (auto &[version_key, chain] : version_chains_) {
+    std::lock_guard<std::mutex> chain_lock(chain->chain_latch_);
+    auto version_node = chain->head_;
+    while (version_node != nullptr) {
+      if (version_node->txn_id_ == txn_id && version_node->ts_ == 0) {
+        version_node->ts_ = commit_ts;
+      }
+      version_node = version_node->prev_version_;
+    }
+  }
+}
+
+std::shared_ptr<VersionChain> MVCCManager::get_version_chain(const Rid &rid,
+                                                             int fd) {
+  std::lock_guard<std::mutex> lock(manager_latch_);
+  int64_t version_key = rid_to_key(rid, fd);
+
+  if (version_chains_.find(version_key) == version_chains_.end()) {
+    version_chains_[version_key] = std::make_shared<VersionChain>();
+  }
+
+  return version_chains_[version_key];
 }
 
 timestamp_t MVCCManager::get_last_committed_ts() {
   return last_committed_ts_.load();
 }
 
-timestamp_t MVCCManager::get_next_timestamp() { return next_ts_.fetch_add(1); }
-
-void MVCCManager::assign_commit_timestamp(txn_id_t txn_id,
-                                          timestamp_t commit_ts) {
+bool MVCCManager::is_txn_active(txn_id_t txn_id) {
   std::lock_guard<std::mutex> lock(manager_latch_);
-
-  // 更新所有属于该事务的版本的时间戳
-  for (auto &[key, chain] : version_chains_) {
-    std::lock_guard<std::mutex> chain_lock(chain->chain_latch_);
-    auto current = chain->head_;
-    while (current != nullptr) {
-      if (current->txn_id_ == txn_id && current->ts_ == 0) {
-        current->ts_ = commit_ts;
-      }
-      current = current->prev_version_;
-    }
-  }
+  return active_txns_.count(txn_id) > 0;
 }
+
 
 void MVCCManager::add_active_txn(txn_id_t txn_id) {
   std::lock_guard<std::mutex> lock(manager_latch_);
@@ -69,58 +98,46 @@ void MVCCManager::remove_active_txn(txn_id_t txn_id) {
   active_txns_.erase(txn_id);
 }
 
-bool MVCCManager::is_txn_active(txn_id_t txn_id) {
-  std::lock_guard<std::mutex> lock(manager_latch_);
-  return active_txns_.count(txn_id) > 0;
-}
+
 
 std::unordered_set<txn_id_t> MVCCManager::get_active_txns() {
   std::lock_guard<std::mutex> lock(manager_latch_);
   return active_txns_;
 }
 
-std::shared_ptr<VersionChain> MVCCManager::get_version_chain(const Rid &rid,
-                                                             int fd) {
-  std::lock_guard<std::mutex> lock(manager_latch_);
-  int64_t key = rid_to_key(rid, fd);
 
-  if (version_chains_.find(key) == version_chains_.end()) {
-    version_chains_[key] = std::make_shared<VersionChain>();
-  }
-
-  return version_chains_[key];
-}
 
 std::vector<std::pair<Rid, int>>
+
 MVCCManager::get_inserted_rids(txn_id_t txn_id) {
   std::lock_guard<std::mutex> lock(manager_latch_);
-  std::vector<std::pair<Rid, int>> result;
+  std::vector<std::pair<Rid, int>> inserted_rids;
 
-  for (auto &[key, chain] : version_chains_) {
+  for (auto &[version_key, chain] : version_chains_) {
     std::lock_guard<std::mutex> chain_lock(chain->chain_latch_);
-    auto current = chain->head_;
-    while (current != nullptr) {
-      if (current->txn_id_ == txn_id && current->type_ == WType::INSERT_TUPLE) {
-        // 从key中解析出fd和rid
-        int fd = static_cast<int>(key >> 48);
-        int page_no = static_cast<int>((key >> 16) & 0xFFFFFFFF);
-        int slot_no = static_cast<int>(key & 0xFFFF);
-        Rid rid{page_no, slot_no};
-        result.emplace_back(rid, fd);
-        break; // 每个key只需要添加一次
+    auto version_node = chain->head_;
+    while (version_node != nullptr) {
+      if (version_node->txn_id_ == txn_id && version_node->type_ == WType::INSERT_TUPLE) {
+        // 从version_key中解析出file_descriptor和rid   
+        int file_descriptor = static_cast<int>(version_key >> 48);
+        int page_number = static_cast<int>((version_key >> 16) & 0xFFFFFFFF);
+        int slot_number = static_cast<int>(version_key & 0xFFFF);
+        Rid record_id{page_number, slot_number};
+        inserted_rids.emplace_back(record_id, file_descriptor);
+        break; // 每个version_key只需要添加一次
       }
-      current = current->prev_version_;
+      version_node = version_node->prev_version_;
     }
   }
 
-  return result;
+  return inserted_rids;
 }
 
 void MVCCManager::rollback_transaction(txn_id_t txn_id) {
   std::lock_guard<std::mutex> lock(manager_latch_);
 
   // 移除所有属于该事务的版本
-  for (auto &[key, chain] : version_chains_) {
+  for (auto &[version_key, chain] : version_chains_) {
     std::lock_guard<std::mutex> chain_lock(chain->chain_latch_);
 
     // 处理头节点
@@ -130,12 +147,12 @@ void MVCCManager::rollback_transaction(txn_id_t txn_id) {
 
     // 处理中间节点
     if (chain->head_ != nullptr) {
-      auto current = chain->head_;
-      while (current->prev_version_ != nullptr) {
-        if (current->prev_version_->txn_id_ == txn_id) {
-          current->prev_version_ = current->prev_version_->prev_version_;
+      auto version_node = chain->head_;
+      while (version_node->prev_version_ != nullptr) {
+        if (version_node->prev_version_->txn_id_ == txn_id) {
+          version_node->prev_version_ = version_node->prev_version_->prev_version_;
         } else {
-          current = current->prev_version_;
+          version_node = version_node->prev_version_;
         }
       }
     }
@@ -148,34 +165,51 @@ void MVCCManager::cleanup_version_chains(timestamp_t current_ts) {
   // 清理超过一定时间的旧版本
   timestamp_t cleanup_threshold = current_ts > 1000 ? current_ts - 1000 : 0;
 
-  for (auto &[key, chain] : version_chains_) {
+  // 遍历所有版本链进行清理
+  for (auto &[version_key, chain] : version_chains_) {
     std::lock_guard<std::mutex> chain_lock(chain->chain_latch_);
 
+    
     if (chain->head_ == nullptr)
+    // 跳过空版本链
       continue;
 
-    // 保留头节点和一些最近的版本，清理过旧的版本
-    auto current = chain->head_;
-    int keep_count = 0;
-    const int max_keep = 10; // 最多保留10个版本
+    // 保留头节点和一些最近的版本，清理旧版本
+    auto version_node = chain->head_;
+    int kept_versions_count = 0;
+    // 最多保留10个版本
+    const int max_keep_versions = 10; 
 
-    while (current != nullptr && keep_count < max_keep) {
-      if (current->ts_ > cleanup_threshold) {
-        current = current->prev_version_;
-        keep_count++;
+    while (version_node != nullptr && kept_versions_count < max_keep_versions) {
+      // 检查版本是否在时间阈值内
+      if (version_node->ts_ > cleanup_threshold) {
+        version_node = version_node->prev_version_;
+        kept_versions_count++;
       } else {
         break;
       }
     }
 
-    // 清理剩余的旧版本
-    if (current != nullptr && current->prev_version_ != nullptr) {
-      current->prev_version_ = nullptr;
+    // 通过设置prev_version_为nullptr来断开链接，让旧版本被垃圾回收
+    if (version_node != nullptr && version_node->prev_version_ != nullptr) {
+      version_node->prev_version_ = nullptr;
     }
   }
 }
 
-// MVCC相关函数实现
+//---------------------------MVCC一些相关函数实现--------------------------------
+
+auto IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool {
+  
+  //
+  if (txn == nullptr) {
+    return false;
+  }
+
+  //记录的时间戳大于事务的读时间戳，说明有写写冲突
+  return tuple_ts > txn->get_start_ts();
+}
+
 
 auto ReconstructTuple(const TabMeta *schema, const RmRecord &base_tuple,
                       const TupleMeta &base_meta,
@@ -187,40 +221,34 @@ auto ReconstructTuple(const TabMeta *schema, const RmRecord &base_tuple,
   }
 
   // 从最新的undo日志开始重构
-  RmRecord result = base_tuple;
+  RmRecord reconstructed_tuple = base_tuple;
 
-  for (const auto &log : undo_logs) {
-    if (log.type_ == WType::DELETE_TUPLE) {
+  for (const auto &undo_log_entry : undo_logs) {
+    if (undo_log_entry.type_ == WType::DELETE_TUPLE) {
       // 如果是删除操作，记录不可见
       return std::nullopt;
-    } else if (log.type_ == WType::UPDATE_TUPLE) {
+    } else if (undo_log_entry.type_ == WType::UPDATE_TUPLE) {
       // 如果是更新操作，使用undo日志中的旧值
-      result = log.get_value();
+      reconstructed_tuple = undo_log_entry.get_value();
       break; // 找到第一个可见版本即可
-    } else if (log.type_ == WType::INSERT_TUPLE) {
+    } else if (undo_log_entry.type_ == WType::INSERT_TUPLE) {
       // 如果是插入操作，使用插入的值
-      result = log.get_value();
+      reconstructed_tuple = undo_log_entry.get_value();
       break;
     }
   }
 
-  return result;
+  return reconstructed_tuple;
 }
 
-auto IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool {
-  if (txn == nullptr) {
-    return false;
-  }
 
-  // 如果记录的时间戳大于事务的读时间戳，说明有写写冲突
-  return tuple_ts > txn->get_start_ts();
-}
 
-// 表达式计算实现
+// 表达式计算实现-
 Value evaluate_expr(const ExprNode *expr, const RmRecord *record,
                     const std::vector<ColMeta> &cols) {
+  // 检查表达式是否为空
   if (expr == nullptr) {
-    throw std::runtime_error("Expression is null");
+    throw std::runtime_error("Null expression node encountered");
   }
 
   switch (expr->op_) {
@@ -228,99 +256,102 @@ Value evaluate_expr(const ExprNode *expr, const RmRecord *record,
     return expr->val_;
 
   case EXPR_COL: {
-    // 查找列
-    for (size_t i = 0; i < cols.size(); ++i) {
-      if (cols[i].name == expr->col_.col_name) {
+    // 列表达式从记录中提取指定列的值
+    for (size_t col_index = 0; col_index < cols.size(); ++col_index) {
+      if (cols[col_index].name == expr->col_.col_name) {
         // 从记录中提取值
-        char *data = record->data + cols[i].offset;
-        Value val;
+        char *field_data = record->data + cols[col_index].offset;
+        Value column_value;
 
-        switch (cols[i].type) {
+        // 根据列的数据类型进行相应的值提取
+        switch (cols[col_index].type) {
         case TYPE_INT:
-          val.set_int(*(int *)data);
+          column_value.set_int(*(int *)field_data);
           break;
         case TYPE_FLOAT:
-          val.set_float(*(float *)data);
+          column_value.set_float(*(float *)field_data);
           break;
         case TYPE_STRING:
-          val.set_str(std::string(data, cols[i].len));
-          // 移除尾部的空字符
-          val.str_val.erase(val.str_val.find('\0'));
+          column_value.set_str(std::string(field_data, cols[col_index].len));
+          // 移除字符串尾部的空字符，确保字符串格式正确
+          column_value.str_val.erase(column_value.str_val.find('\0'));
           break;
         default:
-          throw std::runtime_error("Unsupported column type");
+          throw std::runtime_error("Unsupported data type for column");
         }
-        return val;
+        return column_value;
       }
     }
-    throw std::runtime_error("Column not found: " + expr->col_.col_name);
+    throw std::runtime_error(expr->col_.col_name + "' does not exist");
   }
 
   case EXPR_ADD:
   case EXPR_SUB:
   case EXPR_MUL:
   case EXPR_DIV: {
-    Value left = evaluate_expr(expr->left_.get(), record, cols);
-    Value right = evaluate_expr(expr->right_.get(), record, cols);
+    Value left_operand = evaluate_expr(expr->left_.get(), record, cols);
+    Value right_operand = evaluate_expr(expr->right_.get(), record, cols);
 
     // 类型转换和计算
-    if (left.type == TYPE_INT && right.type == TYPE_INT) {
-      int result;
+    if (left_operand.type == TYPE_INT && right_operand.type == TYPE_INT) {
+      // 两个操作数都是整数类型
+      int calculation_result;
       switch (expr->op_) {
       case EXPR_ADD:
-        result = left.int_val + right.int_val;
+        calculation_result = left_operand.int_val + right_operand.int_val;
         break;
       case EXPR_SUB:
-        result = left.int_val - right.int_val;
+        calculation_result = left_operand.int_val - right_operand.int_val;
         break;
       case EXPR_MUL:
-        result = left.int_val * right.int_val;
+        calculation_result = left_operand.int_val * right_operand.int_val;
         break;
       case EXPR_DIV:
-        if (right.int_val == 0)
-          throw std::runtime_error("Division by zero");
-        result = left.int_val / right.int_val;
+        if (right_operand.int_val == 0)
+          throw std::runtime_error("Arithmetic : division by zero");
+        calculation_result = left_operand.int_val / right_operand.int_val;
         break;
       default:
-        throw std::runtime_error("Unknown operator");
+        throw std::runtime_error("Unsupported arithmetic operator");
       }
-      Value val;
-      val.set_int(result);
-      return val;
+      Value result_value;
+      result_value.set_int(calculation_result);
+      return result_value;
     } else {
       // 转换为浮点数计算
-      float left_f = (left.type == TYPE_INT) ? static_cast<float>(left.int_val)
-                                             : left.float_val;
-      float right_f = (right.type == TYPE_INT)
-                          ? static_cast<float>(right.int_val)
-                          : right.float_val;
+      float left_float = (left_operand.type == TYPE_INT) ? static_cast<float>(left_operand.int_val)
+                                             : left_operand.float_val;
+      float right_float = (right_operand.type == TYPE_INT)
+                          ? static_cast<float>(right_operand.int_val)
+                          : right_operand.float_val;
 
-      float result;
+      float float_calculation_result;
       switch (expr->op_) {
       case EXPR_ADD:
-        result = left_f + right_f;
+        float_calculation_result = left_float + right_float;
         break;
       case EXPR_SUB:
-        result = left_f - right_f;
+        float_calculation_result = left_float - right_float;
         break;
       case EXPR_MUL:
-        result = left_f * right_f;
+        float_calculation_result = left_float * right_float;
         break;
       case EXPR_DIV:
-        if (right_f == 0.0f)
-          throw std::runtime_error("Division by zero");
-        result = left_f / right_f;
+        // 检查错误
+        if (right_float == 0.0f)
+          throw std::runtime_error("Arithmetic: division by zero");
+        float_calculation_result = left_float / right_float;
         break;
       default:
-        throw std::runtime_error("Unknown operator");
+        throw std::runtime_error("Unsupported arithmetic operator");
       }
-      Value val;
-      val.set_float(result);
-      return val;
+      Value result_value;
+      result_value.set_float(float_calculation_result);
+      return result_value;
     }
   }
 
   default:
-    throw std::runtime_error("Unknown expression type");
+    throw std::runtime_error("Unsupported expression type");
   }
 }
