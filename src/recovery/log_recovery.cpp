@@ -649,9 +649,10 @@ void RecoveryManager::recover_from_checkpoint() {
   }
 
   // 只在需要时恢复索引
-  if (is_need_redo_indexes_) {
-    redo_indexes();
-  }
+  // 
+  // if (is_need_redo_indexes_) {
+  //   redo_indexes();
+  // }
 }
 
 /**

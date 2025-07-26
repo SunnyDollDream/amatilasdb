@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <unordered_map>
+#include <iostream>
 
 // MVCC管理器实现
 void MVCCManager::add_version(const Rid &rid, int fd,
@@ -15,6 +16,11 @@ void MVCCManager::add_version(const Rid &rid, int fd,
     version_chains_[key] = std::make_shared<VersionChain>();
   }
 
+  // DEBUG: 添加调试信息
+  std::cout << "[MVCC DEBUG] add_version: rid(" << rid.page_no << "," << rid.slot_no 
+            << "), fd=" << fd << ", key=" << key << ", txn_id=" << undo_log->txn_id_ 
+            << ", type=" << static_cast<int>(undo_log->type_) << std::endl;
+
   version_chains_[key]->insert_version(undo_log);
 }
 
@@ -25,11 +31,20 @@ std::vector<UndoLog> MVCCManager::get_undo_logs(const Rid &rid, int fd,
   int64_t key = rid_to_key(rid, fd);
 
   if (version_chains_.find(key) == version_chains_.end()) {
+    // DEBUG: 添加调试信息
+    std::cout << "[MVCC DEBUG] get_undo_logs: rid(" << rid.page_no << "," << rid.slot_no 
+              << "), fd=" << fd << ", key=" << key << " - NO VERSION CHAIN FOUND" << std::endl;
     return {};
   }
 
-  return version_chains_[key]->get_undo_logs_until_timestamp(read_ts,
-                                                             reader_txn_id);
+  // DEBUG: 添加调试信息
+  std::cout << "[MVCC DEBUG] get_undo_logs: rid(" << rid.page_no << "," << rid.slot_no 
+            << "), fd=" << fd << ", key=" << key << ", read_ts=" << read_ts 
+            << ", reader_txn_id=" << reader_txn_id << std::endl;
+
+  auto result = version_chains_[key]->get_undo_logs_until_timestamp(read_ts, reader_txn_id);
+  std::cout << "[MVCC DEBUG] get_undo_logs result: " << result.size() << " logs found" << std::endl;
+  return result;
 }
 
 void MVCCManager::update_last_committed_ts(timestamp_t ts) {
@@ -213,7 +228,14 @@ auto IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool {
   }
 
   // 如果记录的时间戳大于事务的读时间戳，说明有写写冲突
-  return tuple_ts > txn->get_start_ts();
+  bool conflict = tuple_ts > txn->get_start_ts();
+  
+  // DEBUG: 添加调试信息
+  std::cout << "[MVCC DEBUG] IsWriteWriteConflict: tuple_ts=" << tuple_ts 
+            << ", txn_start_ts=" << txn->get_start_ts() 
+            << ", conflict=" << (conflict ? "YES" : "NO") << std::endl;
+  
+  return conflict;
 }
 
 // 表达式计算实现
