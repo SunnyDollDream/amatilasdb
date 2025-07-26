@@ -532,12 +532,26 @@ tableList:
         $$.joins = std::vector<std::shared_ptr<JoinExpr>>{};
         $$.table_aliases = std::map<std::string, std::string>{};
     }
+    |   tbName IDENTIFIER
+    {
+        $$.tables = std::vector<std::string>{$1};
+        $$.joins = std::vector<std::shared_ptr<JoinExpr>>{};
+        $$.table_aliases = std::map<std::string, std::string>{{$2, $1}};
+    }
     |   tableList ',' tbName
     {
         $$.tables = $1.tables;
         $$.tables.push_back($3);
         $$.joins = $1.joins;
         $$.table_aliases = $1.table_aliases;
+    }
+    |   tableList ',' tbName IDENTIFIER
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($3);
+        $$.joins = $1.joins;
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$4] = $3;
     }
     |   tableList JOIN tbName ON condition
     {
@@ -547,6 +561,15 @@ tableList:
         $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $3, std::vector<std::shared_ptr<BinaryExpr>>{$5}, INNER_JOIN));
         $$.table_aliases = $1.table_aliases;
     }
+    |   tableList JOIN tbName IDENTIFIER ON condition
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($3);
+        $$.joins = $1.joins;
+        $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $3, std::vector<std::shared_ptr<BinaryExpr>>{$6}, INNER_JOIN));
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$4] = $3;
+    }
     |   tableList SEMI JOIN tbName ON condition
     {
         $$.tables = $1.tables;
@@ -554,6 +577,15 @@ tableList:
         $$.joins = $1.joins;
         $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$6}, SEMI_JOIN));
         $$.table_aliases = $1.table_aliases;
+    }
+    |   tableList SEMI JOIN tbName IDENTIFIER ON condition
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($4);
+        $$.joins = $1.joins;
+        $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$7}, SEMI_JOIN));
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$5] = $4;
     }
     ;
 

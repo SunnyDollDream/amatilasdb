@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include <memory>
 #include <string>
 #include <vector>
+#include <set>
 
 #include "execution_defs.h"
 #include "record/rm.h"
@@ -48,5 +49,7 @@ class QlManager {
     void run_dml(std::unique_ptr<AbstractExecutor> exec);
     
 private:
-    std::string format_explain_plan(std::shared_ptr<Plan> plan, int depth);
+    std::string format_explain_plan(std::shared_ptr<Plan> plan, int depth, const std::map<std::string, std::string>& table_aliases = {});
+    void collect_table_names(std::shared_ptr<Plan> plan, std::set<std::string>& table_set);
+    void collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<std::string>& conditions, const std::map<std::string, std::string>& table_aliases = {}, bool only_current_level = false);
 };

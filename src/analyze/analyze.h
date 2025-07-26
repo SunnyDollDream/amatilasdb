@@ -16,6 +16,7 @@ See the Mulan PSL v2 for more details. */
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 
 #include "parser/parser.h"
 #include "system/sm.h"
@@ -37,6 +38,12 @@ class Query{
     std::vector<SetClause> set_clauses;
     //insert 的values值
     std::vector<Value> values;
+    // 谓词下推：每个表的单表谓词
+    std::map<std::string, std::vector<Condition>> table_predicates;
+    // 谓词下推：连接谓词
+    std::vector<Condition> join_predicates;
+    // 投影下推：每个表需要的列
+    std::map<std::string, std::set<std::string>> table_needed_cols;
 
     Query(){}
 
@@ -53,10 +60,10 @@ public:
     std::shared_ptr<Query> do_analyze(std::shared_ptr<ast::TreeNode> root);
 
 private:
-    TabCol check_column(const std::vector<ColMeta> &all_cols, TabCol target);
+    TabCol check_column(const std::vector<ColMeta> &all_cols, TabCol target, const std::map<std::string, std::string> &table_aliases = {});
     void get_all_cols(const std::vector<std::string> &tab_names, std::vector<ColMeta> &all_cols);
     void get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds);
-    void check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds);
+    void check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds, const std::map<std::string, std::string> &table_aliases = {});
     Value convert_sv_value(const std::shared_ptr<ast::Value> &sv_val);
     CompOp convert_sv_comp_op(ast::SvCompOp op);
     std::shared_ptr<ExprNode> convert_ast_expr_to_expr_node(const std::shared_ptr<ast::Expr> &ast_expr, const std::vector<std::string> &table_names);
