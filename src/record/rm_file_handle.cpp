@@ -147,12 +147,55 @@ Rid RmFileHandle::insert_record(char *buf, Context *context) {
   // 1. 获取当前未满的page handle
   RmPageHandle page_handle = create_page_handle();
 
-  // 2. 查找空闲槽位
-  int slot_no = Bitmap::first_bit(false, page_handle.bitmap,
-                                  file_hdr_.num_records_per_page);
+  // 2. 查找空闲槽位（优先重用被逻辑删除的槽位）
+  int slot_no = -1;
+  
+  // 在MVCC模式下，优先查找被逻辑删除的槽位
+  if (context != nullptr && context->txn_ != nullptr) {
+    auto &mvcc_manager = MVCCManager::get_instance();
+    
+    // 遍历所有已占用的槽位，查找被逻辑删除的槽位
+    for (int i = 0; i < file_hdr_.num_records_per_page; i++) {
+      if (Bitmap::is_set(page_handle.bitmap, i)) {
+        // 检查这个槽位是否被逻辑删除
+        Rid check_rid{page_handle.page->get_page_id().page_no, i};
+        auto undo_logs = mvcc_manager.get_undo_logs(
+            check_rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
+        
+        // 检查最新版本是否为DELETE
+        bool is_deleted = false;
+        for (const auto &log : undo_logs) {
+          if (log.type_ == WType::DELETE_TUPLE) {
+            // 检查删除操作的可见性
+            if (log.txn_id_ == context->txn_->get_transaction_id() ||
+                (log.ts_ > 0 && log.ts_ <= context->txn_->get_start_ts())) {
+              is_deleted = true;
+              break;
+            }
+          } else if (log.type_ == WType::INSERT_TUPLE || log.type_ == WType::UPDATE_TUPLE) {
+            // 如果有INSERT或UPDATE版本，则记录存在
+            break;
+          }
+        }
+        
+        if (is_deleted) {
+          slot_no = i;
+          std::cout << "[INSERT DEBUG] Reusing deleted slot " << slot_no << " for rid(" 
+                    << page_handle.page->get_page_id().page_no << "," << slot_no << ")" << std::endl;
+          break;
+        }
+      }
+    }
+  }
+  
+  // 如果没有找到可重用的槽位，查找空闲槽位
   if (slot_no == -1) {
-    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-    throw std::logic_error("No free slot found in page");
+    slot_no = Bitmap::first_bit(false, page_handle.bitmap,
+                                file_hdr_.num_records_per_page);
+    if (slot_no == -1) {
+      buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+      throw std::logic_error("No free slot found in page");
+    }
   }
 
   // 创建Rid用于加锁
@@ -169,11 +212,14 @@ Rid RmFileHandle::insert_record(char *buf, Context *context) {
   memcpy(slot, buf, file_hdr_.record_size);
 
   // 4. 更新位图和记录数
+  bool slot_was_free = !Bitmap::is_set(page_handle.bitmap, slot_no);
   Bitmap::set(page_handle.bitmap, slot_no);
-  page_handle.page_hdr->num_records++;
+  if (slot_was_free) {
+    page_handle.page_hdr->num_records++;
+  }
 
   // 5. 检查页面是否变满
-  if (page_handle.page_hdr->num_records == file_hdr_.num_records_per_page) {
+  if (slot_was_free && page_handle.page_hdr->num_records == file_hdr_.num_records_per_page) {
     file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     update_file_hdr(disk_manager_, fd_, file_hdr_);
   }
@@ -181,6 +227,11 @@ Rid RmFileHandle::insert_record(char *buf, Context *context) {
   // MVCC: 为插入操作创建版本记录
   if (context != nullptr && context->txn_ != nullptr) {
     auto &mvcc_manager = MVCCManager::get_instance();
+    
+    // DEBUG: 添加调试信息
+    std::cout << "[INSERT DEBUG] Creating INSERT version for rid(" << rid.page_no 
+              << "," << rid.slot_no << "), txn_id=" << context->txn_->get_transaction_id() << std::endl;
+    
     auto undo_log = std::make_shared<UndoLog>(
         WType::INSERT_TUPLE, 0, context->txn_->get_transaction_id(), rid,
         RmRecord(file_hdr_.record_size, buf));
@@ -249,9 +300,18 @@ void RmFileHandle::delete_record(const Rid &rid, Context *context) {
     auto undo_logs = mvcc_manager.get_undo_logs(
         rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
 
+    // DEBUG: 添加调试信息
+    std::cout << "[DELETE DEBUG] Checking write-write conflict for rid(" << rid.page_no 
+              << "," << rid.slot_no << "), txn_id=" << context->txn_->get_transaction_id() 
+              << ", found " << undo_logs.size() << " versions" << std::endl;
+
     // 检查是否有其他事务的未提交版本
     for (const auto &log : undo_logs) {
+      std::cout << "[DELETE DEBUG]   Checking version: txn_id=" << log.txn_id_ 
+                << ", ts=" << log.ts_ << ", type=" << static_cast<int>(log.type_) << std::endl;
+      
       if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+        std::cout << "[DELETE DEBUG] CONFLICT: Uncommitted version from other txn " << log.txn_id_ << std::endl;
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(),
                                          false);
         throw TransactionAbortException(
@@ -261,6 +321,8 @@ void RmFileHandle::delete_record(const Rid &rid, Context *context) {
       }
       if (log.txn_id_ != context->txn_->get_transaction_id() &&
           log.ts_ > context->txn_->get_start_ts()) {
+        std::cout << "[DELETE DEBUG] CONFLICT: Version ts " << log.ts_ << " > start_ts " 
+                  << context->txn_->get_start_ts() << std::endl;
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(),
                                          false);
         throw TransactionAbortException(
@@ -325,9 +387,18 @@ void RmFileHandle::update_record(const Rid &rid, char *buf, Context *context) {
     auto undo_logs = mvcc_manager.get_undo_logs(
         rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
 
+    // DEBUG: 添加调试信息
+    std::cout << "[UPDATE DEBUG] Checking write-write conflict for rid(" << rid.page_no 
+              << "," << rid.slot_no << "), txn_id=" << context->txn_->get_transaction_id() 
+              << ", found " << undo_logs.size() << " versions" << std::endl;
+
     // 检查是否有其他事务的未提交版本
     for (const auto &log : undo_logs) {
+      std::cout << "[UPDATE DEBUG]   Checking version: txn_id=" << log.txn_id_ 
+                << ", ts=" << log.ts_ << ", type=" << static_cast<int>(log.type_) << std::endl;
+      
       if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+        std::cout << "[UPDATE DEBUG] CONFLICT: Uncommitted version from other txn " << log.txn_id_ << std::endl;
         delete[] original_data;
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(),
                                          false);
@@ -338,6 +409,8 @@ void RmFileHandle::update_record(const Rid &rid, char *buf, Context *context) {
       }
       if (log.txn_id_ != context->txn_->get_transaction_id() &&
           log.ts_ > context->txn_->get_start_ts()) {
+        std::cout << "[UPDATE DEBUG] CONFLICT: Version ts " << log.ts_ << " > start_ts " 
+                  << context->txn_->get_start_ts() << std::endl;
         delete[] original_data;
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(),
                                          false);
