@@ -784,6 +784,27 @@ std::shared_ptr<Query> Planner::optimize_projection_pushdown(std::shared_ptr<Que
         }
     }
 
+    // 添加 WHERE 条件中的列
+    for (const auto& cond : query->conds) {
+        if (!cond.lhs_col.tab_name.empty()) {
+            std::string actual_table_name = cond.lhs_col.tab_name;
+            auto alias_it = query->table_aliases.find(cond.lhs_col.tab_name);
+            if (alias_it != query->table_aliases.end()) {
+                actual_table_name = alias_it->second;
+            }
+            table_needed_cols[actual_table_name].insert(cond.lhs_col.col_name);
+        }
+        
+        if (!cond.is_rhs_val && !cond.rhs_col.tab_name.empty()) {
+            std::string actual_table_name = cond.rhs_col.tab_name;
+            auto alias_it = query->table_aliases.find(cond.rhs_col.tab_name);
+            if (alias_it != query->table_aliases.end()) {
+                actual_table_name = alias_it->second;
+            }
+            table_needed_cols[actual_table_name].insert(cond.rhs_col.col_name);
+        }
+    }
+
     if (!select_stmt->jointree.empty()) {
         for (const auto& join_expr : select_stmt->jointree) {
             for (const auto& join_cond : join_expr->conds) {

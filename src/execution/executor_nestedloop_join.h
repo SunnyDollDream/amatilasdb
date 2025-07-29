@@ -159,10 +159,30 @@ public:
     }
 
     bool check_cond(RmRecord *left_rec, RmRecord *right_rec, Condition cond_) {
-        auto left_col_it = left_->get_col(left_->cols(), cond_.lhs_col);
-        auto right_col_it = right_->get_col(right_->cols(), cond_.rhs_col);
-        char *left_val = left_rec->data + left_col_it->offset;
-        char *right_val = right_rec->data + right_col_it->offset;
+        // 智能查找列：先尝试在预期的表中查找，如果找不到则在另一个表中查找
+        std::vector<ColMeta>::const_iterator left_col_it, right_col_it;
+        char *left_val, *right_val;
+        
+        // 查找左侧列
+        try {
+            left_col_it = left_->get_col(left_->cols(), cond_.lhs_col);
+            left_val = left_rec->data + left_col_it->offset;
+        } catch (const ColumnNotFoundError&) {
+            // 如果在左表中找不到，尝试在右表中查找
+            left_col_it = right_->get_col(right_->cols(), cond_.lhs_col);
+            left_val = right_rec->data + left_col_it->offset;
+        }
+        
+        // 查找右侧列
+        try {
+            right_col_it = right_->get_col(right_->cols(), cond_.rhs_col);
+            right_val = right_rec->data + right_col_it->offset;
+        } catch (const ColumnNotFoundError&) {
+            // 如果在右表中找不到，尝试在左表中查找
+            right_col_it = left_->get_col(left_->cols(), cond_.rhs_col);
+            right_val = left_rec->data + right_col_it->offset;
+        }
+        
         assert(left_col_it->type == right_col_it->type);
         int cmp = ix_compare(left_val, right_val, right_col_it->type, right_col_it->len);
         
