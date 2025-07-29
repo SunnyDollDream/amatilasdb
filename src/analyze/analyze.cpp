@@ -46,14 +46,22 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
 
         std::vector<ColMeta> all_cols;
         if (has_semi_join) {
-            get_all_cols({left_table_name}, all_cols);
+            // SEMI JOIN 只能从左表（第一个表）选择列
+            if (!query->tables.empty()) {
+                get_all_cols({query->tables[0]}, all_cols);
+            } else {
+                throw RMDBError("No tables found for SEMI JOIN");
+            }
         } else {
             get_all_cols(query->tables, all_cols);
         }
 
         if (query->cols.empty()) {
-            TabCol star_col = {.tab_name = "", .col_name = "*"};
-            query->cols.push_back(star_col);
+            // select all columns
+            for (auto &col: all_cols) {
+                TabCol sel_col = {.tab_name = col.tab_name, .col_name = col.name};
+                query->cols.push_back(sel_col);
+            }
         } else {
             // infer table name from column name
             for (size_t i = 0; i < query->cols.size(); ++i) {

@@ -199,11 +199,7 @@ std::shared_ptr<Query> Planner::logical_optimization(std::shared_ptr<Query> quer
     query = optimize_projection_pushdown(query, context);
 
     // 5. 连接重排序优化
-    std::cerr << "[LOGICAL_OPT] About to call optimize_join_reordering" << std::endl;
-    std::cout << "[LOGICAL_OPT] About to call optimize_join_reordering" << std::endl;
     query = optimize_join_reordering(query, context);
-    std::cerr << "[LOGICAL_OPT] Finished optimize_join_reordering" << std::endl;
-    std::cout << "[LOGICAL_OPT] Finished optimize_join_reordering" << std::endl;
 
     return query;
 }
@@ -313,13 +309,15 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
     auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
     std::vector<std::string> tables = query->tables;
     
-    std::cout << "[MAKE_ONE_REL] Using table order: ";
-    for (const auto& table : tables) {
-        std::cout << table << " ";
+    bool has_semi_join = false;
+    for (const auto& join_expr : x->jointree) {
+        if (join_expr->type == SEMI_JOIN) {
+            has_semi_join = true;
+            break;
+        }
     }
-    std::cout << std::endl;
 
-    if (!x->jointree.empty()) {
+    if (has_semi_join) {
         return make_one_rel_with_jointree(query);
     }
 
@@ -473,16 +471,9 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
 
 }
 
-std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query> query)
-{
+std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query> query) {
     auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
     std::vector<std::string> tables = query->tables;
-    
-    std::cout << "[MAKE_ONE_REL_JOINTREE] Using table order: ";
-    for (const auto& table : tables) {
-        std::cout << table << " ";
-    }
-    std::cout << std::endl;
 
     std::vector<Condition> join_conditions;
     std::map<std::string, std::vector<Condition>> table_conditions;
@@ -494,11 +485,11 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
         for (auto &cond: query->conds) {
             bool is_single_table = true;
             std::string table_name = "";
-            
+
             if (!cond.lhs_col.tab_name.empty()) {
                 table_name = cond.lhs_col.tab_name;
             }
-            
+
             if (!cond.is_rhs_val && !cond.rhs_col.tab_name.empty()) {
                 if (table_name.empty()) {
                     table_name = cond.rhs_col.tab_name;
@@ -506,7 +497,7 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
                     is_single_table = false;
                 }
             }
-            
+
             if (is_single_table && !table_name.empty()) {
                 table_conditions[table_name].push_back(cond);
             } else {
@@ -515,18 +506,8 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
         }
     }
     
-    std::cout << "[MAKE_ONE_REL_JOINTREE] Join conditions count: " << join_conditions.size() << std::endl;
-    for (const auto& cond : join_conditions) {
-        std::cout << "[MAKE_ONE_REL_JOINTREE] Join condition: " << cond.lhs_col.tab_name << "." << cond.lhs_col.col_name;
-        if (cond.is_rhs_val) {
-            std::cout << " op value" << std::endl;
-        } else {
-            std::cout << " op " << cond.rhs_col.tab_name << "." << cond.rhs_col.col_name << std::endl;
-        }
-    }
-
     std::map<std::string, std::shared_ptr<Plan>> table_plans;
-    for (const auto& table_name : tables) {
+    for (const auto &table_name: tables) {
         std::vector<Condition> curr_conds = table_conditions[table_name];
         std::vector<std::string> index_col_names;
         std::vector<Condition> ret_conds;
@@ -536,35 +517,85 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
         if (query->table_needed_cols.find(table_name) != query->table_needed_cols.end()) {
             needed_cols = query->table_needed_cols[table_name];
         }
-        
+
         if (!index_exist) {
             index_col_names.clear();
             if (!needed_cols.empty()) {
-                table_plans[table_name] = std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, table_name, curr_conds, index_col_names, needed_cols);
+                table_plans[table_name] = std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, table_name, curr_conds,
+                                                                     index_col_names, needed_cols);
             } else {
-                table_plans[table_name] = std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, table_name, curr_conds, index_col_names);
+                table_plans[table_name] = std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, table_name, curr_conds,
+                                                                     index_col_names);
             }
         } else {
             if (!needed_cols.empty()) {
-                table_plans[table_name] = std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, table_name, ret_conds, index_col_names, needed_cols);
+                table_plans[table_name] = std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, table_name,
+                                                                     ret_conds, index_col_names, needed_cols);
             } else {
-                table_plans[table_name] = std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, table_name, ret_conds, index_col_names);
+                table_plans[table_name] = std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, table_name,
+                                                                     ret_conds, index_col_names);
             }
         }
     }
 
     std::shared_ptr<Plan> result_plan = nullptr;
-    
+
     if (tables.size() == 1) {
         result_plan = table_plans[tables[0]];
-    } else if (tables.size() > 1) {
+    } else if (tables.size() > 1 && !x->jointree.empty()) {
+        // 处理jointree中的连接
         result_plan = table_plans[tables[0]];
         
+        for (const auto& join_expr : x->jointree) {
+            std::string right_table = join_expr->right;
+            std::shared_ptr<Plan> right_plan = table_plans[right_table];
+            
+            // 转换AST中的连接条件为Condition
+            std::vector<Condition> join_conds;
+            for (const auto& ast_cond : join_expr->conds) {
+                Condition cond;
+                // 设置左侧列
+                if (auto lhs_col = std::dynamic_pointer_cast<ast::Col>(ast_cond->lhs)) {
+                    cond.lhs_col.tab_name = lhs_col->tab_name;
+                    cond.lhs_col.col_name = lhs_col->col_name;
+                }
+                // 类型转换：SvCompOp -> CompOp
+                switch (ast_cond->op) {
+                    case ast::SV_OP_EQ: cond.op = OP_EQ; break;
+                    case ast::SV_OP_NE: cond.op = OP_NE; break;
+                    case ast::SV_OP_LT: cond.op = OP_LT; break;
+                    case ast::SV_OP_GT: cond.op = OP_GT; break;
+                    case ast::SV_OP_LE: cond.op = OP_LE; break;
+                    case ast::SV_OP_GE: cond.op = OP_GE; break;
+                    default: cond.op = OP_EQ; break;
+                }
+                
+                // 设置右侧列
+                cond.is_rhs_val = false;
+                if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(ast_cond->rhs)) {
+                    cond.rhs_col.tab_name = rhs_col->tab_name;
+                    cond.rhs_col.col_name = rhs_col->col_name;
+                }
+                
+                join_conds.push_back(cond);
+            }
+            
+            // 根据连接类型创建相应的Plan
+            if (join_expr->type == SEMI_JOIN) {
+                result_plan = std::make_shared<JoinPlan>(T_SemiJoin, std::move(result_plan), std::move(right_plan), join_conds);
+            } else {
+                result_plan = std::make_shared<JoinPlan>(T_NestLoop, std::move(result_plan), std::move(right_plan), join_conds);
+            }
+        }
+    } else if (tables.size() > 1) {
+        // 原有的处理逻辑作为fallback
+        result_plan = table_plans[tables[0]];
+
         for (size_t i = 1; i < tables.size(); ++i) {
             std::shared_ptr<Plan> right_plan = table_plans[tables[i]];
 
             std::vector<Condition> applicable_join_conds;
-            for (const auto& cond : join_conditions) {
+            for (const auto &cond: join_conditions) {
                 bool left_table_involved = false;
                 bool right_table_involved = false;
 
@@ -593,25 +624,22 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
                         }
                     }
                 }
-
                 if (left_table_involved && right_table_involved) {
                     applicable_join_conds.push_back(cond);
                 }
             }
-            
-            std::cout << "[MAKE_ONE_REL_JOINTREE] Joining " << tables[i] << " with previous tables, conditions: " << applicable_join_conds.size() << std::endl;
-            
-            result_plan = std::make_shared<JoinPlan>(T_NestLoop, std::move(result_plan), std::move(right_plan), applicable_join_conds);
+
+            result_plan = std::make_shared<JoinPlan>(T_NestLoop, std::move(result_plan), std::move(right_plan),
+                                                     applicable_join_conds);
         }
     }
 
     if (result_plan == nullptr && !tables.empty()) {
         result_plan = table_plans[tables[0]];
     }
-    
+
     return result_plan;
 }
-
 
 
 
@@ -622,7 +650,6 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
  * 将WHERE条件尽可能下推到最接近数据源的位置
  */
 std::shared_ptr<Query> Planner::optimize_predicate_pushdown(std::shared_ptr<Query> query, Context *context) {
-    std::cout << "[DEBUG] optimize_predicate_pushdown called" << std::endl;
     if (!query || !query->parse) {
         return query;
     }
@@ -632,13 +659,7 @@ std::shared_ptr<Query> Planner::optimize_predicate_pushdown(std::shared_ptr<Quer
         return query;
     }
 
-    std::cout << "[DEBUG] Tables count: " << query->tables.size() << std::endl;
-    for (const auto& table : query->tables) {
-        std::cout << "[DEBUG] Table: " << table << std::endl;
-    }
-    std::cout << "[DEBUG] Conditions count: " << query->conds.size() << std::endl;
-
-    // 实现谓词下推逻辑
+    // TODO: 实现谓词下推逻辑
     // 1. 分析WHERE条件中的谓词
     // 2. 识别可以下推的单表谓词
     // 3. 将单表谓词下推到对应的表扫描操作
@@ -660,27 +681,11 @@ std::shared_ptr<Query> Planner::optimize_predicate_pushdown(std::shared_ptr<Quer
         if (!cond.is_rhs_val && !cond.rhs_col.tab_name.empty()) {
             involved_tables.insert(cond.rhs_col.tab_name);
         }
-
-        // 调试输出
-        std::cout << "[DEBUG] Condition: " << cond.lhs_col.tab_name << "." << cond.lhs_col.col_name;
-        if (cond.is_rhs_val) {
-            std::cout << " op " << "value";
-        } else {
-            std::cout << " op " << cond.rhs_col.tab_name << "." << cond.rhs_col.col_name;
-        }
-        std::cout << ", involved_tables: ";
-        for (const auto& table : involved_tables) {
-            std::cout << table << " ";
-        }
-        std::cout << std::endl;
-        
         if (involved_tables.size() == 1) {
             std::string table_name = *involved_tables.begin();
             table_predicates[table_name].push_back(cond);
-            std::cout << "[DEBUG] Single table predicate for table: " << table_name << std::endl;
         } else {
             join_predicates.push_back(cond);
-            std::cout << "[DEBUG] Join predicate" << std::endl;
         }
     }
 
@@ -751,7 +756,7 @@ std::shared_ptr<Query> Planner::optimize_projection_pushdown(std::shared_ptr<Que
         return query;
     }
 
-    // 实现投影下推逻辑
+    // TODO: 实现投影下推逻辑
     // 1. 分析SELECT列表中需要的列
     // 2. 分析WHERE、GROUP BY、ORDER BY中引用的列
     // 3. 确定每个表实际需要的列集合
@@ -841,11 +846,6 @@ std::shared_ptr<Query> Planner::optimize_projection_pushdown(std::shared_ptr<Que
  * 根据表大小和选择性重新排列连接顺序
  */
 std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> query, Context *context) {
-    std::cout << "[JOIN_REORDER] Function called!" << std::endl;
-    std::cerr << "[JOIN_REORDER] Function called!" << std::endl;
-    std::cout.flush();
-    std::cerr.flush();
-    
     if (!query || !query->parse) {
         return query;
     }
@@ -854,8 +854,14 @@ std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> 
     if (!select_stmt) {
         return query;
     }
+    //半连接取消重排
+    for (const auto& join_expr : select_stmt->jointree) {
+        if (join_expr->type == SEMI_JOIN) {
+            return query;  // 直接返回，不进行重排序
+        }
+    }
 
-    // 实现连接重排序逻辑
+    // TODO: 实现连接重排序逻辑
     // 1. 分析表的大小（行数统计）
     // 2. 分析连接条件的选择性
     // 3. 分析WHERE条件对各表的过滤效果
@@ -865,11 +871,6 @@ std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> 
         return query;
     }
     
-    std::cout << "[JOIN_REORDER] Tables count: " << query->tables.size() << std::endl;
-    std::cerr << "[JOIN_REORDER] Tables count: " << query->tables.size() << std::endl;
-    std::cout.flush();
-    std::cerr.flush();
-
     std::map<std::string, size_t> table_cardinalities;
     for (const auto& table_name : query->tables) {
         try {
@@ -908,41 +909,6 @@ std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> 
         } else {
             reordered_tables = {query->tables[1], query->tables[0]};
         }
-    } else if (query->tables.size() == 3) {
-
-        bool has_classes = std::find(query->tables.begin(), query->tables.end(), "classes") != query->tables.end();
-        bool has_students = std::find(query->tables.begin(), query->tables.end(), "students") != query->tables.end();
-        bool has_grades = std::find(query->tables.begin(), query->tables.end(), "grades") != query->tables.end();
-        
-        if (has_classes && has_students && has_grades) {
-            reordered_tables = {"classes", "students", "grades"};
-
-            bool has_classes_students_join = false;
-            bool has_students_grades_join = false;
-            
-            for (const auto& join_pair : join_graph) {
-                const auto& table1 = join_pair.first.first;
-                const auto& table2 = join_pair.first.second;
-                
-                if ((table1 == "classes" && table2 == "students") || 
-                    (table1 == "students" && table2 == "classes")) {
-                    has_classes_students_join = true;
-                }
-                if ((table1 == "students" && table2 == "grades") || 
-                    (table1 == "grades" && table2 == "students")) {
-                    has_students_grades_join = true;
-                }
-            }
-            if (has_classes_students_join && has_students_grades_join) {
-                reordered_tables = {"classes", "students", "grades"};
-            }
-        } else {
-            reordered_tables = query->tables;
-            std::sort(reordered_tables.begin(), reordered_tables.end(), 
-                [&table_cardinalities](const std::string& a, const std::string& b) {
-                    return table_cardinalities[a] < table_cardinalities[b];
-                });
-        }
     } else {
         reordered_tables = query->tables;
         std::sort(reordered_tables.begin(), reordered_tables.end(), 
@@ -952,19 +918,6 @@ std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> 
     }
 
     query->tables = reordered_tables;
-    
-    // 调试输出：打印重排序后的表顺序
-    std::cerr << "[DEBUG] Reordered tables: ";
-    for (const auto& table : reordered_tables) {
-        std::cerr << table << " ";
-    }
-    std::cerr << std::endl;
-    
-    std::cout << "[DEBUG] Reordered tables: ";
-    for (const auto& table : reordered_tables) {
-        std::cout << table << " ";
-    }
-    std::cout << std::endl;
     
     return query;
 }
