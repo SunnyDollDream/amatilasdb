@@ -370,8 +370,7 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             auto proj_plan = std::dynamic_pointer_cast<ProjectionPlan>(plan);
             result += indent + "Project(columns=[";
             
-            if (proj_plan->sel_cols_.empty() || 
-                (proj_plan->sel_cols_.size() == 1 && proj_plan->sel_cols_[0].col_name == "*")) {
+            if (proj_plan->is_select_star_) {
                 result += "*";
             } else {
                 std::vector<std::string> col_names;

@@ -274,8 +274,9 @@ std::shared_ptr<Plan> Planner::add_projection_nodes_recursive(std::shared_ptr<Pl
                     tab_col.col_name = col_name;
                     sel_cols.push_back(tab_col);
                 }
+                bool is_select_star = sel_cols.empty();
 
-                return std::make_shared<ProjectionPlan>(T_Projection, plan, sel_cols);
+                return std::make_shared<ProjectionPlan>(T_Projection, plan, sel_cols,is_select_star);
             }
         }
         return plan;
@@ -756,13 +757,18 @@ std::shared_ptr<Query> Planner::optimize_projection_pushdown(std::shared_ptr<Que
         return query;
     }
 
+    // 检查是否为 SELECT * 语句
+    bool is_select_star = select_stmt->cols.empty();
+    
     // TODO: 实现投影下推逻辑
     // 1. 分析SELECT列表中需要的列
     // 2. 分析WHERE、GROUP BY、ORDER BY中引用的列
     // 3. 确定每个表实际需要的列集合
     // 4. 在表扫描阶段就只读取需要的列
     // 5. 在连接操作中尽早移除不再需要的列
-    if (query->cols.empty() || (query->cols.size() == 1 && query->cols[0].col_name == "*")) {
+    if (query->cols.empty() || 
+        (query->cols.size() == 1 && query->cols[0].col_name == "*") ||
+        is_select_star) {
         return query;
     }
 
@@ -1243,10 +1249,14 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         }
     }
     
+    // 检查原始 SelectStmt 的 cols 是否为空来判断是否为 SELECT *
+    bool is_select_star = select_stmt->cols.empty();
+    
     plannerRoot = std::make_shared<ProjectionPlan>(
         T_Projection,
         std::move(plannerRoot),
-        std::move(projection_cols)
+        std::move(projection_cols),
+        is_select_star
     );
 
     // 处理ORDER BY
