@@ -766,7 +766,7 @@ std::shared_ptr<Query> Planner::optimize_projection_pushdown(std::shared_ptr<Que
     // 3. 确定每个表实际需要的列集合
     // 4. 在表扫描阶段就只读取需要的列
     // 5. 在连接操作中尽早移除不再需要的列
-    if (query->cols.empty() || 
+    if (query->cols.empty() ||
         (query->cols.size() == 1 && query->cols[0].col_name == "*") ||
         is_select_star) {
         return query;

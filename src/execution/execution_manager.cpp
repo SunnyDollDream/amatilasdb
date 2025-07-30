@@ -377,6 +377,10 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
             if (proj_plan->is_select_star_) {
                 result += "*";
             } else {
+                // 收集下层filter节点中使用的列
+                std::set<std::string> filter_cols;
+                collect_filter_columns(proj_plan->subplan_, filter_cols, table_aliases);
+                
                 std::vector<std::string> col_names;
                 for (const auto& col : proj_plan->sel_cols_) {
                     std::string full_name;
@@ -392,7 +396,11 @@ std::string QlManager::format_explain_plan(std::shared_ptr<Plan> plan, int depth
                         }
                         full_name = display_table + "." + col.col_name;
                     }
-                    col_names.push_back(full_name);
+                    
+                    // 只添加不在filter中使用的列
+                    if (filter_cols.find(full_name) == filter_cols.end()) {
+                        col_names.push_back(full_name);
+                    }
                 }
                 std::sort(col_names.begin(), col_names.end());
                 
@@ -471,5 +479,50 @@ void QlManager::collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<
         if (!only_current_level) {
             collect_join_conditions(filter_plan->subplan_, conditions, table_aliases, false);
         }
+    }
+}
+
+// 添加新的辅助函数
+void QlManager::collect_filter_columns(std::shared_ptr<Plan> plan, std::set<std::string>& filter_cols, const std::map<std::string, std::string>& table_aliases) {
+    if (!plan) return;
+    
+    if (auto filter_plan = std::dynamic_pointer_cast<FilterPlan>(plan)) {
+        for (const auto& cond : filter_plan->conds_) {
+            // 添加左侧列
+            if (!cond.lhs_col.tab_name.empty()) {
+                std::string lhs_table = cond.lhs_col.tab_name;
+                for (const auto& alias_pair : table_aliases) {
+                    if (alias_pair.second == lhs_table) {
+                        lhs_table = alias_pair.first;
+                        break;
+                    }
+                }
+                filter_cols.insert(lhs_table + "." + cond.lhs_col.col_name);
+            } else {
+                filter_cols.insert(cond.lhs_col.col_name);
+            }
+            
+            // 添加右侧列（如果不是值）
+            if (!cond.is_rhs_val && !cond.rhs_col.tab_name.empty()) {
+                std::string rhs_table = cond.rhs_col.tab_name;
+                for (const auto& alias_pair : table_aliases) {
+                    if (alias_pair.second == rhs_table) {
+                        rhs_table = alias_pair.first;
+                        break;
+                    }
+                }
+                filter_cols.insert(rhs_table + "." + cond.rhs_col.col_name);
+            } else if (!cond.is_rhs_val) {
+                filter_cols.insert(cond.rhs_col.col_name);
+            }
+        }
+        
+        // 递归处理子计划
+        collect_filter_columns(filter_plan->subplan_, filter_cols, table_aliases);
+    } else if (auto join_plan = std::dynamic_pointer_cast<JoinPlan>(plan)) {
+        collect_filter_columns(join_plan->left_, filter_cols, table_aliases);
+        collect_filter_columns(join_plan->right_, filter_cols, table_aliases);
+    } else if (auto proj_plan = std::dynamic_pointer_cast<ProjectionPlan>(plan)) {
+        collect_filter_columns(proj_plan->subplan_, filter_cols, table_aliases);
     }
 }

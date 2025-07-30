@@ -52,4 +52,5 @@ private:
     std::string format_explain_plan(std::shared_ptr<Plan> plan, int depth, const std::map<std::string, std::string>& table_aliases = {});
     void collect_table_names(std::shared_ptr<Plan> plan, std::set<std::string>& table_set);
     void collect_join_conditions(std::shared_ptr<Plan> plan, std::vector<std::string>& conditions, const std::map<std::string, std::string>& table_aliases = {}, bool only_current_level = false);
+    void collect_filter_columns(std::shared_ptr<Plan> plan, std::set<std::string>& filter_cols, const std::map<std::string, std::string>& table_aliases = {});
 };

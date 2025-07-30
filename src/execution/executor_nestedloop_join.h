@@ -162,7 +162,7 @@ public:
         // 智能查找列：先尝试在预期的表中查找，如果找不到则在另一个表中查找
         std::vector<ColMeta>::const_iterator left_col_it, right_col_it;
         char *left_val, *right_val;
-        
+
         // 查找左侧列
         try {
             left_col_it = left_->get_col(left_->cols(), cond_.lhs_col);
