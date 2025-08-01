@@ -224,12 +224,12 @@ namespace ast {
 
         // Constructor for value assignment
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), is_expr(false) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false),is_expr(false){}
 
         // Constructor for expression assignment
         SetClause(std::string col_name_, std::shared_ptr<Expr> expr_) :
                 col_name(std::move(col_name_)), expr(std::move(expr_)), is_expr(true) {}
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false) {}
+
     };
 
     struct BinaryExpr : public Expr {
