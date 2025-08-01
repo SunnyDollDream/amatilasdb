@@ -20,6 +20,7 @@ See the Mulan PSL v2 for more details. */
 
 
 #include "common/exception.h"
+#include "common/common.h"
 #include "concurrency/lock_manager.h"
 #include "recovery/log_manager.h"
 #include "system/sm_manager.h"

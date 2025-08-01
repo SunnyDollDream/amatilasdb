@@ -24,6 +24,11 @@ using namespace ast;
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN
 
+// arithmetic operators
+%left '+' '-'
+%left '*' '/'
+%left UMINUS
+
 
 //AGG OPS
 %token AVG SUM COUNT MAX MIN
@@ -461,6 +466,30 @@ expr:
     {
         $$ = std::static_pointer_cast<Expr>($1);
     }
+    |   expr '+' expr
+    {
+        $$ = std::make_shared<BinaryExpr>($1, SV_OP_ADD, $3);
+    }
+    |   expr '-' expr
+    {
+        $$ = std::make_shared<BinaryExpr>($1, SV_OP_SUB, $3);
+    }
+    |   expr '*' expr
+    {
+        $$ = std::make_shared<BinaryExpr>($1, SV_OP_MUL, $3);
+    }
+    |   expr '/' expr
+    {
+        $$ = std::make_shared<BinaryExpr>($1, SV_OP_DIV, $3);
+    }
+    |   '-' expr %prec UMINUS
+    {
+        $$ = std::make_shared<UnaryExpr>(SV_OP_NEG, $2);
+    }
+    |   '(' expr ')'
+    {
+        $$ = $2;
+    }
     ;
 
 setClauses:
@@ -476,6 +505,10 @@ setClauses:
 
 setClause:
         colName '=' value
+    {
+        $$ = std::make_shared<SetClause>($1, $3);
+    }
+    |   colName '=' expr
     {
         $$ = std::make_shared<SetClause>($1, $3);
     }

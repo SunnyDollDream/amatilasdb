@@ -24,7 +24,8 @@ namespace ast {
     };
 
     enum SvCompOp {
-        SV_OP_EQ, SV_OP_NE, SV_OP_LT, SV_OP_GT, SV_OP_LE, SV_OP_GE
+        SV_OP_EQ, SV_OP_NE, SV_OP_LT, SV_OP_GT, SV_OP_LE, SV_OP_GE,
+        SV_OP_ADD, SV_OP_SUB, SV_OP_MUL, SV_OP_DIV, SV_OP_NEG
     };
 
     enum AggFuncType {
@@ -215,16 +216,23 @@ namespace ast {
     struct SetClause : public TreeNode {
         std::string col_name;
         std::shared_ptr<Value> val;
+        std::shared_ptr<Expr> expr;
+        bool is_expr;
 
         //2t增量更新add
         bool isAdd;
 
-
+        // Constructor for value assignment
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false),is_expr(false){}
+
+        // Constructor for expression assignment
+        SetClause(std::string col_name_, std::shared_ptr<Expr> expr_) :
+                col_name(std::move(col_name_)), expr(std::move(expr_)), is_expr(true) {}
+
     };
 
-    struct BinaryExpr : public TreeNode {
+    struct BinaryExpr : public Expr {
         std::shared_ptr<Expr> lhs;
         SvCompOp op;
         std::shared_ptr<Expr> rhs;
@@ -234,6 +242,14 @@ namespace ast {
         
         BinaryExpr(std::shared_ptr<Expr> lhs_, SvCompOp op_, std::shared_ptr<Expr> rhs_) :
                 lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) {}
+    };
+
+    struct UnaryExpr : public Expr {
+        SvCompOp op;
+        std::shared_ptr<Expr> operand;
+
+        UnaryExpr(SvCompOp op_, std::shared_ptr<Expr> operand_) :
+                op(op_), operand(std::move(operand_)) {}
     };
 
     struct InsertStmt : public TreeNode {

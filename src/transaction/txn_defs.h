@@ -117,7 +117,7 @@ struct std::hash<LockDataId> {
 };
 
 /* 事务回滚原因 */
-enum class AbortReason { LOCK_ON_SHIRINKING = 0, UPGRADE_CONFLICT, DEADLOCK_PREVENTION };
+enum class AbortReason { LOCK_ON_SHIRINKING = 0, UPGRADE_CONFLICT, DEADLOCK_PREVENTION, ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN };
 
 /* 事务回滚异常，在rmdb.cpp中进行处理 */
 class TransactionAbortException : public std::exception {
@@ -144,6 +144,10 @@ class TransactionAbortException : public std::exception {
 
             case AbortReason::DEADLOCK_PREVENTION: {
                 return "Transaction " + std::to_string(txn_id_) + " aborted for deadlock prevention\n";
+            } break;
+
+            case AbortReason::ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN: {
+                return "Transaction " + std::to_string(txn_id_) + " aborted because attempted intention lock on record locked by other transaction\n";
             } break;
 
             default: {
