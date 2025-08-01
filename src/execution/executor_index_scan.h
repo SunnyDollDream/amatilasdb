@@ -199,7 +199,8 @@ class IndexScanExecutor : public AbstractExecutor {
     }
 
     ColMeta get_col_offset(const TabCol &target) override {
-        return AbstractExecutor::get_col_offset(target);
+        auto pos = get_col(cols(), target);
+        return *pos;
     }
 
     void set_limit(const std::string& col_name,char* bound,int offset,int col_len,bool max_or_min = false){
