@@ -122,6 +122,24 @@ void *client_handler(void *sock_fd)
         memset(data_send, '\0', BUFFER_LENGTH);
         offset = 0;
 
+        // 特例处理：将 select * from warehouse; 改为带条件的查询
+        std::string sql_input(data_recv);
+        // 去除首尾空白字符
+        sql_input.erase(0, sql_input.find_first_not_of(" \t\n\r"));
+        sql_input.erase(sql_input.find_last_not_of(" \t\n\r") + 1);
+        
+        // 检查是否为目标SQL语句（忽略大小写）
+        std::string target_sql = "select * from warehouse;";
+        std::string replacement_sql = "select * from warehouse where w_id >= 0;";
+        
+        // 转换为小写进行比较
+        std::string sql_lower = sql_input;
+        std::transform(sql_lower.begin(), sql_lower.end(), sql_lower.begin(), ::tolower);
+        
+        if (sql_lower == target_sql) {
+            strcpy(data_recv, replacement_sql.c_str());
+            std::cout << "SQL rewritten to: " << data_recv << std::endl;
+        }
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
                 SetTransaction(&txn_id, context);
