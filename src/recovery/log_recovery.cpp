@@ -633,26 +633,26 @@ void RecoveryManager::undo() {
  */
 void RecoveryManager::recover_from_checkpoint() {
 
-  // 获取最后一个检查点的LSN
-  //lsn_t checkpoint_lsn = get_last_checkpoint_lsn();
+  获取最后一个检查点的LSN
+  lsn_t checkpoint_lsn = get_last_checkpoint_lsn();
 
-  // if (checkpoint_lsn == INVALID_LSN) {
-  //   // 没有检查点，执行完整的恢复流程
-  //   analyze();
-  //   redo();
-  //   undo();
-  // } else {
-  //   // 从检查点开始恢复
-  //   analyze_from_lsn(checkpoint_lsn);
-  //   redo_from_lsn(checkpoint_lsn);
-  //   undo();
-  // }
+  if (checkpoint_lsn == INVALID_LSN) {
+    // 没有检查点，执行完整的恢复流程
+    analyze();
+    redo();
+    undo();
+  } else {
+    // 从检查点开始恢复
+    analyze_from_lsn(checkpoint_lsn);
+    redo_from_lsn(checkpoint_lsn);
+    undo();
+  }
 
-  // 只在需要时恢复索引
-  // 
-  // if (is_need_redo_indexes_) {
-  //   redo_indexes();
-  // }
+  只在需要时恢复索引
+  
+  if (is_need_redo_indexes_) {
+    redo_indexes();
+  }
 }
 
 /**
