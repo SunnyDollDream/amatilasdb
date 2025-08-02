@@ -15,7 +15,6 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
-#include "common/common.h"
 
 class IndexScanExecutor : public AbstractExecutor {
    private:
@@ -144,14 +143,10 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         while(!scan_->is_end()){
             rid_ = scan_->rid();
-            try {
                 auto record = fh_->get_record(rid_,context_);
                 if(check_cons(conds_,record.get(),cols_)){
                     context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
                     break;
-                }
-            } catch (RecordNotFoundError &e) {
-                // 记录在当前事务快照中不可见，跳过
             }
             scan_->next();
         }
@@ -161,14 +156,10 @@ class IndexScanExecutor : public AbstractExecutor {
         scan_->next();
         while(!scan_->is_end()){
             rid_ = scan_->rid();
-            try {
                 auto record = fh_->get_record(rid_,context_);
                 if(check_cons(conds_,record.get(),cols_)){
                     context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
                     break;
-                }
-            } catch (RecordNotFoundError &e) {
-                // 记录在当前事务快照中不可见，跳过
             }
             scan_->next();
         }
