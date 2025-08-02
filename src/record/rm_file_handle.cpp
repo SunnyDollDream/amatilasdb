@@ -162,21 +162,30 @@ Rid RmFileHandle::insert_record(char *buf, Context *context) {
         auto undo_logs = mvcc_manager.get_undo_logs(
             check_rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
         
-        // 检查最新版本是否为DELETE
+        // 检查最新版本是否为DELETE，并且该删除对当前事务可见
         bool is_deleted = false;
+        bool has_visible_record = false;
+        
         for (const auto &log : undo_logs) {
-          if (log.type_ == WType::DELETE_TUPLE) {
-            // 检查删除操作的可见性
-            if (log.txn_id_ == context->txn_->get_transaction_id() ||
-                (log.ts_ > 0 && log.ts_ <= context->txn_->get_start_ts())) {
-              is_deleted = true;
-              break;
-            }
-          } else if (log.type_ == WType::INSERT_TUPLE || log.type_ == WType::UPDATE_TUPLE) {
-            // 如果有INSERT或UPDATE版本，则记录存在
+          // 检查是否有对当前事务可见的记录版本
+          if ((log.type_ == WType::INSERT_TUPLE || log.type_ == WType::UPDATE_TUPLE) &&
+              (log.txn_id_ == context->txn_->get_transaction_id() ||
+               (log.ts_ > 0 && log.ts_ <= context->txn_->get_start_ts()))) {
+            has_visible_record = true;
             break;
           }
+          
+          // 检查是否有对当前事务可见的删除版本
+          if (log.type_ == WType::DELETE_TUPLE &&
+              (log.txn_id_ == context->txn_->get_transaction_id() ||
+               (log.ts_ > 0 && log.ts_ <= context->txn_->get_start_ts()))) {
+            is_deleted = true;
+            // 继续检查是否有更新的INSERT/UPDATE版本
+          }
         }
+        
+        // 只有当记录被删除且没有可见的INSERT/UPDATE版本时，才能重用槽位
+        is_deleted = is_deleted && !has_visible_record;
         
         if (is_deleted) {
           slot_no = i;
@@ -224,9 +233,43 @@ Rid RmFileHandle::insert_record(char *buf, Context *context) {
     update_file_hdr(disk_manager_, fd_, file_hdr_);
   }
 
-  // MVCC: 为插入操作创建版本记录
+  // MVCC: 检查写写冲突并创建版本记录
   if (context != nullptr && context->txn_ != nullptr) {
     auto &mvcc_manager = MVCCManager::get_instance();
+    
+    // 检查是否有其他事务对同一个RID的未提交版本
+    auto undo_logs = mvcc_manager.get_undo_logs(
+        rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
+    
+    // DEBUG: 添加调试信息
+    std::cout << "[INSERT DEBUG] Checking write-write conflict for rid(" << rid.page_no 
+              << "," << rid.slot_no << "), txn_id=" << context->txn_->get_transaction_id() 
+              << ", found " << undo_logs.size() << " versions" << std::endl;
+    
+    // 检查是否有其他事务的未提交版本
+    for (const auto &log : undo_logs) {
+      std::cout << "[INSERT DEBUG]   Checking version: txn_id=" << log.txn_id_ 
+                << ", ts=" << log.ts_ << ", type=" << static_cast<int>(log.type_) << std::endl;
+      
+      if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+        std::cout << "[INSERT DEBUG] CONFLICT: Uncommitted version from other txn " << log.txn_id_ << std::endl;
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        throw TransactionAbortException(
+            context->txn_->get_transaction_id(),
+            AbortReason::
+                ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN);
+      }
+      if (log.txn_id_ != context->txn_->get_transaction_id() &&
+          log.ts_ > context->txn_->get_start_ts()) {
+        std::cout << "[INSERT DEBUG] CONFLICT: Version ts " << log.ts_ << " > start_ts " 
+                  << context->txn_->get_start_ts() << std::endl;
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        throw TransactionAbortException(
+            context->txn_->get_transaction_id(),
+            AbortReason::
+                ATTEMPTED_INTENTION_LOCK_ON_RECORD_LOCKED_BY_OTHER_TXN);
+      }
+    }
     
     // DEBUG: 添加调试信息
     std::cout << "[INSERT DEBUG] Creating INSERT version for rid(" << rid.page_no 

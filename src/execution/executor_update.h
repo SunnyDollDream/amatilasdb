@@ -108,7 +108,7 @@ public:
                 }
             }
 
-            // 唯一索引预检查
+            // 唯一索引预检查 - 在更新记录之前进行
             for(auto & index : tab_.indexes) {
                 auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
                 char* old_key = new char[index.col_tot_len];
@@ -123,11 +123,14 @@ public:
                     auto leaf_node = ih->find_leaf_page(new_key,Operation::FIND,context_->txn_).first;
                     int idx = leaf_node->lower_bound(new_key);
                     if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),new_key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
-                        throw RMDBError("insert key not unique! --UpdateExecutor::Next()");
+                        throw RMDBError("insert key not unique!");
                 }
                 delete[] old_key;
                 delete[] new_key;
             }
+            
+            // 更新记录
+            fh_->update_record(rid, rec->data, context_);
             for(auto &index: tab_.indexes) {
                 auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
                 char old_key[index.col_tot_len];
@@ -143,8 +146,6 @@ public:
                     ih->insert_entry(new_key, rid, context_->txn_);
                 }
             }
-            // 更新记录（仅保留基础数据写入）
-            fh_->update_record(rid, rec->data, context_);
         }
         return nullptr;
     }
