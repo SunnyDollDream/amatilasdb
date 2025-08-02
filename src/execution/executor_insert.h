@@ -70,8 +70,11 @@ class InsertExecutor : public AbstractExecutor {
 
             auto leaf_node = ih->find_leaf_page(key,Operation::FIND,context_->txn_).first;
             int idx = leaf_node->lower_bound(key);
-            if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
+            if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0)) {
+                delete[] key;
                 throw RMDBError("insert key not unique!");
+            }
+            delete[] key;
         }
 
         // Insert into record file
