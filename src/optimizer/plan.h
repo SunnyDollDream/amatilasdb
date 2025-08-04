@@ -33,6 +33,7 @@ typedef enum PlanTag{
     T_Insert,
     T_Update,
     T_Delete,
+    T_Load,
     T_select,
     T_Transaction_begin,
     T_Transaction_commit,
@@ -313,4 +314,16 @@ public:
         table_aliases_ = table_aliases;
     }
     ~ExplainPlan(){}
+};
+
+class LoadPlan : public Plan {
+public:
+    LoadPlan(std::string tab_name, std::string file_name) {
+        Plan::tag = T_Load;
+        tab_name_ = std::move(tab_name);
+        file_name_ = std::move(file_name);
+    }
+    ~LoadPlan(){}
+    std::string tab_name_;
+    std::string file_name_;
 };
