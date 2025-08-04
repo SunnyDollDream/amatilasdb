@@ -1,7 +1,5 @@
 #include "executor_load.h"
 #include "recovery/log_manager.h"
-#include <iostream>
-#include <filesystem>
 
 void LoadExecutor::load_data_from_file() {
     std::ifstream file(file_name_);
