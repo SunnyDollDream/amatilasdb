@@ -18,6 +18,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record/rm.h"
 #include "record_printer.h"
+#include "common/common.h"
 
 /**
  * @description: 判断是否为一个文件夹
@@ -162,8 +163,10 @@ void SmManager::close_db() {
  */
 void SmManager::show_tables(Context *context) {
   std::fstream outfile;
-  outfile.open("output.txt", std::ios::out | std::ios::app);
-  outfile << "| Tables |\n";
+  if (g_enable_output_file) {
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+    outfile << "| Tables |\n";
+  }
   RecordPrinter printer(1);
   printer.print_separator(context);
   printer.print_record({"Tables"}, context);
@@ -171,10 +174,14 @@ void SmManager::show_tables(Context *context) {
   for (auto &entry : db_.tabs_) {
     auto &tab = entry.second;
     printer.print_record({tab.name}, context);
-    outfile << "| " << tab.name << " |\n";
+    if (g_enable_output_file) {
+      outfile << "| " << tab.name << " |\n";
+    }
   }
   printer.print_separator(context);
-  outfile.close();
+  if (g_enable_output_file) {
+    outfile.close();
+  }
 }
 
 /**

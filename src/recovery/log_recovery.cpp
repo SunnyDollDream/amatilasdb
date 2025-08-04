@@ -633,7 +633,7 @@ void RecoveryManager::undo() {
  */
 void RecoveryManager::recover_from_checkpoint() {
 
-  获取最后一个检查点的LSN
+  //获取最后一个检查点的LSN
   lsn_t checkpoint_lsn = get_last_checkpoint_lsn();
 
   if (checkpoint_lsn == INVALID_LSN) {
@@ -648,7 +648,7 @@ void RecoveryManager::recover_from_checkpoint() {
     undo();
   }
 
-  只在需要时恢复索引
+  //只在需要时恢复索引
   
   if (is_need_redo_indexes_) {
     redo_indexes();

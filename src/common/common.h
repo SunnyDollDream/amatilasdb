@@ -28,6 +28,8 @@ See the Mulan PSL v2 for more details. */
 // 前向声明
 class Transaction;
 
+// 全局变量：控制输出文件开关
+extern bool g_enable_output_file;
 
 struct TabCol {
     std::string tab_name;
