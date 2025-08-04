@@ -35,8 +35,8 @@
    especially those whose name start with YY_ or yy_.  They are
    private implementation details that can be changed or removed.  */
 
-#ifndef YY_YY_ROOT_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
-# define YY_YY_ROOT_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
+#ifndef YY_YY_HOME_WANGZE_CAONIMIAOBI_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
+# define YY_YY_HOME_WANGZE_CAONIMIAOBI_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
 /* Debug traces.  */
 #ifndef YYDEBUG
 # define YYDEBUG 0
@@ -81,33 +81,38 @@ extern int yydebug;
     INDEX = 282,                   /* INDEX  */
     AND = 283,                     /* AND  */
     JOIN = 284,                    /* JOIN  */
-    EXIT = 285,                    /* EXIT  */
-    HELP = 286,                    /* HELP  */
-    TXN_BEGIN = 287,               /* TXN_BEGIN  */
-    TXN_COMMIT = 288,              /* TXN_COMMIT  */
-    TXN_ABORT = 289,               /* TXN_ABORT  */
-    TXN_ROLLBACK = 290,            /* TXN_ROLLBACK  */
-    ORDER_BY = 291,                /* ORDER_BY  */
-    ENABLE_NESTLOOP = 292,         /* ENABLE_NESTLOOP  */
-    ENABLE_SORTMERGE = 293,        /* ENABLE_SORTMERGE  */
-    STATIC_CHECKPOINT = 294,       /* STATIC_CHECKPOINT  */
-    AVG = 295,                     /* AVG  */
-    SUM = 296,                     /* SUM  */
-    COUNT = 297,                   /* COUNT  */
-    MAX = 298,                     /* MAX  */
-    MIN = 299,                     /* MIN  */
-    AS = 300,                      /* AS  */
-    GROUP = 301,                   /* GROUP  */
-    HAVING = 302,                  /* HAVING  */
-    LEQ = 303,                     /* LEQ  */
-    NEQ = 304,                     /* NEQ  */
-    GEQ = 305,                     /* GEQ  */
-    T_EOF = 306,                   /* T_EOF  */
-    IDENTIFIER = 307,              /* IDENTIFIER  */
-    VALUE_STRING = 308,            /* VALUE_STRING  */
-    VALUE_INT = 309,               /* VALUE_INT  */
-    VALUE_FLOAT = 310,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 311               /* VALUE_BOOL  */
+    SEMI = 285,                    /* SEMI  */
+    ON = 286,                      /* ON  */
+    EXIT = 287,                    /* EXIT  */
+    HELP = 288,                    /* HELP  */
+    TXN_BEGIN = 289,               /* TXN_BEGIN  */
+    TXN_COMMIT = 290,              /* TXN_COMMIT  */
+    TXN_ABORT = 291,               /* TXN_ABORT  */
+    TXN_ROLLBACK = 292,            /* TXN_ROLLBACK  */
+    ORDER_BY = 293,                /* ORDER_BY  */
+    ENABLE_NESTLOOP = 294,         /* ENABLE_NESTLOOP  */
+    ENABLE_SORTMERGE = 295,        /* ENABLE_SORTMERGE  */
+    STATIC_CHECKPOINT = 296,       /* STATIC_CHECKPOINT  */
+    EXPLAIN = 297,                 /* EXPLAIN  */
+    OUTPUT_FILE = 298,             /* OUTPUT_FILE  */
+    OFF = 299,                     /* OFF  */
+    AVG = 300,                     /* AVG  */
+    SUM = 301,                     /* SUM  */
+    COUNT = 302,                   /* COUNT  */
+    MAX = 303,                     /* MAX  */
+    MIN = 304,                     /* MIN  */
+    AS = 305,                      /* AS  */
+    GROUP = 306,                   /* GROUP  */
+    HAVING = 307,                  /* HAVING  */
+    LEQ = 308,                     /* LEQ  */
+    NEQ = 309,                     /* NEQ  */
+    GEQ = 310,                     /* GEQ  */
+    T_EOF = 311,                   /* T_EOF  */
+    IDENTIFIER = 312,              /* IDENTIFIER  */
+    VALUE_STRING = 313,            /* VALUE_STRING  */
+    VALUE_INT = 314,               /* VALUE_INT  */
+    VALUE_FLOAT = 315,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 316               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
@@ -134,4 +139,4 @@ struct YYLTYPE
 int yyparse (void);
 
 
-#endif /* !YY_YY_ROOT_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED  */
+#endif /* !YY_YY_HOME_WANGZE_CAONIMIAOBI_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED  */

@@ -180,10 +180,12 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
         memcpy(context->data_send_ + *(context->offset_), explain_output.c_str(), explain_output.length());
         *(context->offset_) += explain_output.length();
 
-        std::fstream outfile;
-        outfile.open("output.txt", std::ios::out | std::ios::app);
-        outfile << explain_output;
-        outfile.close();
+        if (g_enable_output_file) {
+            std::fstream outfile;
+            outfile.open("output.txt", std::ios::out | std::ios::app);
+            outfile << explain_output;
+            outfile.close();
+        }
         
     } else if(auto x = std::dynamic_pointer_cast<SetKnobPlan>(plan)) {
         switch (x->set_knob_type_)
@@ -196,6 +198,16 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             planner_->set_enable_sortmerge_join(x->bool_value_);
             break;
         }
+
+        //
+        case ast::SetKnobType::OutputFile: {
+            std::cout << "DEBUG: Setting output_file to " << (x->bool_value_ ? "true" : "false") << std::endl;
+            g_enable_output_file = x->bool_value_;
+            std::cout << "DEBUG: g_enable_output_file" << g_enable_output_file <<std::endl;
+            break;
+        }
+        //
+
         default: {
             throw RMDBError("Not implemented!\n");
             break;
@@ -220,12 +232,14 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     rec_printer.print_separator(context);
     // print header into file
     std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "|";
-    for(size_t i = 0; i < captions.size(); ++i) {
-        outfile << " " << captions[i] << " |";
+    if (g_enable_output_file) {
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        outfile << "|";
+        for(size_t i = 0; i < captions.size(); ++i) {
+            outfile << " " << captions[i] << " |";
+        }
+        outfile << "\n";
     }
-    outfile << "\n";
 
     // Print records
     size_t num_rec = 0;
@@ -253,14 +267,18 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         // print record into buffer
         rec_printer.print_record(columns, context);
         // print record into file
-        outfile << "|";
-        for(size_t i = 0; i < columns.size(); ++i) {
-            outfile << " " << columns[i] << " |";
+        if (g_enable_output_file) {
+            outfile << "|";
+            for(size_t i = 0; i < columns.size(); ++i) {
+                outfile << " " << columns[i] << " |";
+            }
+            outfile << "\n";
         }
-        outfile << "\n";
         num_rec++;
     }
-    outfile.close();
+    if (g_enable_output_file) {
+        outfile.close();
+    }
     // Print footer into buffer
     rec_printer.print_separator(context);
     // Print record count into buffer

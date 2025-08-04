@@ -23,9 +23,13 @@ See the Mulan PSL v2 for more details. */
 #include "optimizer/planner.h"
 #include "portal.h"
 #include "analyze/analyze.h"
+#include "common/common.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
+
+// 定义全局变量：控制输出文件开关
+bool g_enable_output_file = true;
 
 static bool should_exit = false;
 
@@ -160,10 +164,12 @@ void *client_handler(void *sock_fd)
                     txn_manager->abort(context->txn_, log_manager.get());
                     std::cout << e.GetInfo() << std::endl;
 
-                    std::fstream outfile;
-                    outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << str;
-                    outfile.close();
+                    if (g_enable_output_file) {
+                        std::fstream outfile;
+                        outfile.open("output.txt", std::ios::out | std::ios::app);
+                        outfile << str;
+                        outfile.close();
+                    }
                 }
                 catch (RMDBError &e)
                 {
@@ -176,10 +182,12 @@ void *client_handler(void *sock_fd)
                     offset = e.get_msg_len() + 1;
 
                     // 将报错信息写入output.txt
-                    std::fstream outfile;
-                    outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << "failure\n";
-                    outfile.close();
+                    if (g_enable_output_file) {
+                        std::fstream outfile;
+                        outfile.open("output.txt", std::ios::out | std::ios::app);
+                        outfile << "failure\n";
+                        outfile.close();
+                    }
                 }
             }
         }
@@ -192,10 +200,14 @@ void *client_handler(void *sock_fd)
             data_send[error_msg.length() + 1] = '\0';
             offset = error_msg.length() + 1;
 
-            std::fstream outfile;
-            outfile.open("output.txt", std::ios::out | std::ios::app);
-            outfile << "failure\n";
-            outfile.close();
+            
+            if (g_enable_output_file) {
+                std::cout << "Parser Error能够写入output文件" << g_enable_output_file <<std::endl;
+                std::fstream outfile;
+                outfile.open("output.txt", std::ios::out | std::ios::app);
+                outfile << "failure\n";
+                outfile.close();
+            }
         }
         if (finish_analyze == false)
         {

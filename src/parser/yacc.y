@@ -22,8 +22,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN LOAD
-
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF LOAD
 
 //AGG OPS
 %token AVG SUM COUNT MAX MIN
@@ -83,6 +82,14 @@ start:
         parse_tree = $1;
         YYACCEPT;
     }
+
+    |   SET OUTPUT_FILE OFF
+    {
+        auto knob_type = OutputFile;
+        parse_tree = std::make_shared<SetStmt>(knob_type, false);
+        YYACCEPT;
+    }
+
     |   HELP
     {
         parse_tree = std::make_shared<Help>();
@@ -142,6 +149,12 @@ setStmt:
         SET set_knob_type '=' VALUE_BOOL
     {
         $$ = std::make_shared<SetStmt>($2, $4);
+    }
+
+    |   SET OUTPUT_FILE OFF
+    {
+        auto knob_type = OutputFile;
+        $$ = std::make_shared<SetStmt>(knob_type, false);
     }
     ;
 
@@ -603,6 +616,7 @@ opt_limit_clause:
 set_knob_type:
     ENABLE_NESTLOOP { $$ = EnableNestLoop; }
     |   ENABLE_SORTMERGE { $$ = EnableSortMerge; }
+    |   OUTPUT_FILE { $$ = OutputFile; }
     ;
 
 tbName: IDENTIFIER;
