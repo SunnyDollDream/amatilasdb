@@ -181,6 +181,11 @@ void *client_handler(void *sock_fd)
                     data_send[e.get_msg_len() + 1] = '\0';
                     offset = e.get_msg_len() + 1;
 
+                    // 回滚事务
+                    if(context->txn_->get_txn_mode() == false) {
+                        txn_manager->abort(context->txn_, log_manager.get());
+                    }
+
                     // 将报错信息写入output.txt
                     if (g_enable_output_file) {
                         std::fstream outfile;
@@ -220,7 +225,8 @@ void *client_handler(void *sock_fd)
         }
         pthread_mutex_unlock(buffer_mutex);
         // 如果是单条语句，需要按照一个完整的事务来执行，所以执行完当前语句后，自动提交事务
-        if(context->txn_->get_txn_mode() == false)
+        // 但是如果事务已经被回滚（状态为ABORTED），则不需要提交
+        if(context->txn_->get_txn_mode() == false && context->txn_->get_state() != TransactionState::ABORTED)
         {
             txn_manager->commit(context->txn_, context->log_mgr_);
         }
