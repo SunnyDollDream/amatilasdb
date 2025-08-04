@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_delete.h"
 #include "executor_index_scan.h"
 #include "executor_insert.h"
+#include "executor_load.h"
 #include "executor_nestedloop_join.h"
 #include "executor_projection.h"
 #include "executor_seq_scan.h"
@@ -73,6 +74,12 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context){
                 throw InternalError("Unexpected field type");
                 break;  
         }
+    } else if (auto load_plan = std::dynamic_pointer_cast<LoadPlan>(plan)) {
+        // 处理LOAD语句
+        auto load_executor = std::make_unique<LoadExecutor>(sm_manager_, load_plan->tab_name_, load_plan->file_name_, context);
+        run_dml(std::move(load_executor));
+    } else {
+        throw InternalError("Unsupported plan type");
     }
 }
 
@@ -173,10 +180,12 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
         memcpy(context->data_send_ + *(context->offset_), explain_output.c_str(), explain_output.length());
         *(context->offset_) += explain_output.length();
 
-        std::fstream outfile;
-        outfile.open("output.txt", std::ios::out | std::ios::app);
-        outfile << explain_output;
-        outfile.close();
+        if (g_enable_output_file) {
+            std::fstream outfile;
+            outfile.open("output.txt", std::ios::out | std::ios::app);
+            outfile << explain_output;
+            outfile.close();
+        }
         
     } else if(auto x = std::dynamic_pointer_cast<SetKnobPlan>(plan)) {
         switch (x->set_knob_type_)
@@ -189,6 +198,16 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             planner_->set_enable_sortmerge_join(x->bool_value_);
             break;
         }
+
+        //
+        case ast::SetKnobType::OutputFile: {
+            std::cout << "DEBUG: Setting output_file to " << (x->bool_value_ ? "true" : "false") << std::endl;
+            g_enable_output_file = x->bool_value_;
+            std::cout << "DEBUG: g_enable_output_file" << g_enable_output_file <<std::endl;
+            break;
+        }
+        //
+
         default: {
             throw RMDBError("Not implemented!\n");
             break;
@@ -213,12 +232,14 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     rec_printer.print_separator(context);
     // print header into file
     std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "|";
-    for(size_t i = 0; i < captions.size(); ++i) {
-        outfile << " " << captions[i] << " |";
+    if (g_enable_output_file) {
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        outfile << "|";
+        for(size_t i = 0; i < captions.size(); ++i) {
+            outfile << " " << captions[i] << " |";
+        }
+        outfile << "\n";
     }
-    outfile << "\n";
 
     // Print records
     size_t num_rec = 0;
@@ -246,14 +267,18 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         // print record into buffer
         rec_printer.print_record(columns, context);
         // print record into file
-        outfile << "|";
-        for(size_t i = 0; i < columns.size(); ++i) {
-            outfile << " " << columns[i] << " |";
+        if (g_enable_output_file) {
+            outfile << "|";
+            for(size_t i = 0; i < columns.size(); ++i) {
+                outfile << " " << columns[i] << " |";
+            }
+            outfile << "\n";
         }
-        outfile << "\n";
         num_rec++;
     }
-    outfile.close();
+    if (g_enable_output_file) {
+        outfile.close();
+    }
     // Print footer into buffer
     rec_printer.print_separator(context);
     // Print record count into buffer
@@ -262,7 +287,17 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
 
 // 执行DML语句
 void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec){
+    // 检查是否是LoadExecutor
+    if (auto load_exec = dynamic_cast<LoadExecutor*>(exec.get())) {
+        // LoadExecutor需要特殊处理：先初始化，然后循环插入所有数据
+        load_exec->beginTuple();
+        while (!load_exec->is_end()) {
+            load_exec->nextTuple();
+        }
+    } else {
+        // 其他executor只需要调用Next()
     exec->Next();
+    }
 }
 
 // 格式化EXPLAIN输出

@@ -39,7 +39,7 @@ namespace ast {
     };
 
     enum SetKnobType {
-        EnableNestLoop, EnableSortMerge
+        EnableNestLoop, EnableSortMerge, OutputFile
     };
 
 // Base class for tree nodes
@@ -277,6 +277,14 @@ namespace ast {
                    std::vector<std::shared_ptr<SetClause>> set_clauses_,
                    std::vector<std::shared_ptr<BinaryExpr>> conds_) :
                 tab_name(std::move(tab_name_)), set_clauses(std::move(set_clauses_)), conds(std::move(conds_)) {}
+    };
+
+    struct LoadStmt : public TreeNode {
+        std::string file_name;
+        std::string tab_name;
+
+        LoadStmt(std::string file_name_, std::string tab_name_) :
+                file_name(std::move(file_name_)), tab_name(std::move(tab_name_)) {}
     };
 
     struct JoinExpr : public TreeNode {

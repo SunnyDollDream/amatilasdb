@@ -162,8 +162,10 @@ void SmManager::close_db() {
  */
 void SmManager::show_tables(Context *context) {
   std::fstream outfile;
-  outfile.open("output.txt", std::ios::out | std::ios::app);
-  outfile << "| Tables |\n";
+  if (g_enable_output_file) {
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+    outfile << "| Tables |\n";
+  }
   RecordPrinter printer(1);
   printer.print_separator(context);
   printer.print_record({"Tables"}, context);
@@ -171,10 +173,14 @@ void SmManager::show_tables(Context *context) {
   for (auto &entry : db_.tabs_) {
     auto &tab = entry.second;
     printer.print_record({tab.name}, context);
-    outfile << "| " << tab.name << " |\n";
+    if (g_enable_output_file) {
+      outfile << "| " << tab.name << " |\n";
+    }
   }
   printer.print_separator(context);
-  outfile.close();
+  if (g_enable_output_file) {
+    outfile.close();
+  }
 }
 
 /**
@@ -272,24 +278,30 @@ void SmManager::show_indexes(const std::string &tab_name, Context *context) {
   auto &tab = db_.get_table(tab_name);
 
   std::fstream outfile;
-  outfile.open("output.txt", std::ios::out | std::ios::app);
+  if (g_enable_output_file) {
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+  }
   RecordPrinter printer(1);
   printer.print_separator(context);
   printer.print_record({"index"}, context);
   printer.print_separator(context);
   for (auto &index : tab.indexes) {
     // for output.txt content
-    std::string tmp = "| " + tab_name + " | unique | (" + index.cols[0].name;
-    for (size_t i = 1; i < index.cols.size(); i++) {
-      tmp += "," + index.cols[i].name;
+    if (g_enable_output_file) {
+      std::string tmp = "| " + tab_name + " | unique | (" + index.cols[0].name;
+      for (size_t i = 1; i < index.cols.size(); i++) {
+        tmp += "," + index.cols[i].name;
+      }
+      tmp += ") |\n";
+      outfile << tmp;
     }
-    tmp += ") |\n";
-    outfile << tmp;
     printer.print_record({ix_manager_->get_index_name(tab_name, index.cols)},
                          context);
   }
   printer.print_separator(context);
-  outfile.close();
+  if (g_enable_output_file) {
+    outfile.close();
+  }
 }
 
 /**
