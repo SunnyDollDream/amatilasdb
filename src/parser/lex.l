@@ -100,6 +100,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."|"/"|"+"|"-"
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
 "EXPLAIN" { return EXPLAIN; }
+"LOAD" { return LOAD; }
 "TRUE" { 
     yylval->sv_bool = true;
     return VALUE_BOOL; 

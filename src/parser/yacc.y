@@ -22,7 +22,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN LOAD
 
 // arithmetic operators
 %left '+' '-'
@@ -189,6 +189,10 @@ dml:
     |   UPDATE tbName SET setClauses optWhereClause
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
+    }
+    |   LOAD VALUE_STRING INTO tbName
+    {
+        $$ = std::make_shared<LoadStmt>($2, $4);
     }
     |   SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause opt_limit_clause
     {

@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_delete.h"
 #include "executor_index_scan.h"
 #include "executor_insert.h"
+#include "executor_load.h"
 #include "executor_nestedloop_join.h"
 #include "executor_projection.h"
 #include "executor_seq_scan.h"
@@ -73,6 +74,12 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context){
                 throw InternalError("Unexpected field type");
                 break;  
         }
+    } else if (auto load_plan = std::dynamic_pointer_cast<LoadPlan>(plan)) {
+        // 处理LOAD语句
+        auto load_executor = std::make_unique<LoadExecutor>(sm_manager_, load_plan->tab_name_, load_plan->file_name_, context);
+        run_dml(std::move(load_executor));
+    } else {
+        throw InternalError("Unsupported plan type");
     }
 }
 
@@ -262,7 +269,17 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
 
 // 执行DML语句
 void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec){
-    exec->Next();
+    // 检查是否是LoadExecutor
+    if (auto load_exec = dynamic_cast<LoadExecutor*>(exec.get())) {
+        // LoadExecutor需要特殊处理：先初始化，然后循环插入所有数据
+        load_exec->beginTuple();
+        while (!load_exec->is_end()) {
+            load_exec->nextTuple();
+        }
+    } else {
+        // 其他executor只需要调用Next()
+        exec->Next();
+    }
 }
 
 // 格式化EXPLAIN输出

@@ -181,6 +181,13 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
 
 
         }
+    } else if (auto x = std::dynamic_pointer_cast<ast::LoadStmt>(parse)) {
+        // 处理LOAD语句
+        query->tables = {x->tab_name};
+        // 检查表是否存在
+        check_table_exist(query->tables);
+        // 存储文件名
+        query->file_name = x->file_name;
     } else {
         // do nothing
     }
