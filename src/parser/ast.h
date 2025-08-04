@@ -221,7 +221,7 @@ namespace ast {
 
 
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
-                col_name(std::move(col_name_)), val(std::move(val_)) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false) {}
     };
 
     struct BinaryExpr : public TreeNode {
@@ -261,6 +261,14 @@ namespace ast {
                    std::vector<std::shared_ptr<SetClause>> set_clauses_,
                    std::vector<std::shared_ptr<BinaryExpr>> conds_) :
                 tab_name(std::move(tab_name_)), set_clauses(std::move(set_clauses_)), conds(std::move(conds_)) {}
+    };
+
+    struct LoadStmt : public TreeNode {
+        std::string file_name;
+        std::string tab_name;
+
+        LoadStmt(std::string file_name_, std::string tab_name_) :
+                file_name(std::move(file_name_)), tab_name(std::move(tab_name_)) {}
     };
 
     struct JoinExpr : public TreeNode {

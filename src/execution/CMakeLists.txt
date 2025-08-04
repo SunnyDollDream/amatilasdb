@@ -1,4 +1,4 @@
-set(SOURCES execution_manager.cpp executor_aggregate.cpp execution_sort.cpp execution_limit.cpp executor_semi_join.cpp)
+set(SOURCES execution_manager.cpp executor_aggregate.cpp execution_sort.cpp execution_limit.cpp executor_semi_join.cpp executor_load.cpp)
 add_library(execution STATIC ${SOURCES})
 
 target_link_libraries(execution system record transaction planner)

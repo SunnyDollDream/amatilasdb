@@ -27,6 +27,8 @@ See the Mulan PSL v2 for more details. */
 #include "execution/execution_sort.h"
 #include "execution/execution_limit.h"
 #include "execution/executor_aggregate.h"
+#include "execution/executor_filter.h"
+#include "execution/executor_load.h"
 #include "common/common.h"
 
 typedef enum portalTag{
@@ -71,6 +73,9 @@ class Portal
             return std::make_shared<PortalStmt>(PORTAL_MULTI_QUERY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(),plan);
         } else if (auto x = std::dynamic_pointer_cast<ExplainPlan>(plan)) {
             return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
+        } else if (auto x = std::dynamic_pointer_cast<LoadPlan>(plan)) {
+            std::unique_ptr<AbstractExecutor> root = std::make_unique<LoadExecutor>(sm_manager_, x->tab_name_, x->file_name_, context);
+            return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
         } else if (auto x = std::dynamic_pointer_cast<DMLPlan>(plan)) {
             switch(x->tag) {
                 case T_select:
@@ -224,6 +229,11 @@ class Portal
                                                       x->agg_exprs_, x->group_by_cols_,
                                                       x->having_conds_, x->select_cols_,
                                                       x->has_group_by_, x->has_having_);
+        } else if(auto x = std::dynamic_pointer_cast<FilterPlan>(plan)) {
+            return std::make_unique<FilterExecutor>(convert_plan_executor(x->subplan_, context),
+                                                   x->conds_);
+        } else if(auto x = std::dynamic_pointer_cast<LoadPlan>(plan)) {
+            return std::make_unique<LoadExecutor>(sm_manager_, x->tab_name_, x->file_name_, context);
         }
         return nullptr;
     }

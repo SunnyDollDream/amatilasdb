@@ -33,6 +33,7 @@ typedef enum PlanTag{
     T_Insert,
     T_Update,
     T_Delete,
+    T_Load,
     T_select,
     T_Transaction_begin,
     T_Transaction_commit,
@@ -41,6 +42,7 @@ typedef enum PlanTag{
     T_CreateCheckpoint,
     T_SeqScan,
     T_IndexScan,
+    T_Filter,
     T_NestLoop,
     T_SemiJoin,     // semi join
     T_SortMerge,    // sort merge join
@@ -71,7 +73,34 @@ class ScanPlan : public Plan
             len_ = cols_.back().offset + cols_.back().len;
             fed_conds_ = conds_;
             index_col_names_ = index_col_names;
-        
+        }
+
+        ScanPlan(PlanTag tag, SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, 
+                std::vector<std::string> index_col_names, const std::set<std::string>& needed_cols)
+        {
+            Plan::tag = tag;
+            tab_name_ = std::move(tab_name);
+            conds_ = std::move(conds);
+            TabMeta &tab = sm_manager->db_.get_table(tab_name_);
+
+            if (!needed_cols.empty()) {
+                for (const auto& col_meta : tab.cols) {
+                    if (needed_cols.find(col_meta.name) != needed_cols.end()) {
+                        cols_.push_back(col_meta);
+                    }
+                }
+                if (!cols_.empty()) {
+                    len_ = cols_.back().offset + cols_.back().len;
+                } else {
+                    len_ = 0;
+                }
+            } else {
+                cols_ = tab.cols;
+                len_ = cols_.back().offset + cols_.back().len;
+            }
+            
+            fed_conds_ = conds_;
+            index_col_names_ = index_col_names;
         }
         ~ScanPlan(){}
         // 以下变量同ScanExecutor中的变量
@@ -106,18 +135,34 @@ class JoinPlan : public Plan
         JoinType type;
 };
 
+class FilterPlan : public Plan
+{
+    public:
+        FilterPlan(std::shared_ptr<Plan> subplan, std::vector<Condition> conds)
+        {
+            Plan::tag = T_Filter;
+            subplan_ = std::move(subplan);
+            conds_ = std::move(conds);
+        }
+        ~FilterPlan(){}
+        std::shared_ptr<Plan> subplan_;
+        std::vector<Condition> conds_;
+};
+
 class ProjectionPlan : public Plan
 {
     public:
-        ProjectionPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> sel_cols)
+        ProjectionPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> sel_cols, bool is_select_star = false)
         {
             Plan::tag = tag;
             subplan_ = std::move(subplan);
             sel_cols_ = std::move(sel_cols);
+            is_select_star_ = is_select_star;
         }
         ~ProjectionPlan(){}
         std::shared_ptr<Plan> subplan_;
         std::vector<TabCol> sel_cols_;
+        bool is_select_star_;  // 标识是否为 SELECT * 语句
         
 };
 
@@ -261,10 +306,24 @@ public:
 class ExplainPlan : public Plan {
 public:
     std::shared_ptr<Plan> subplan_;
+    std::map<std::string, std::string> table_aliases_;
     
-    ExplainPlan(std::shared_ptr<Plan> subplan) {
+    ExplainPlan(std::shared_ptr<Plan> subplan, const std::map<std::string, std::string>& table_aliases = {}) {
         tag = T_Explain;
         subplan_ = std::move(subplan);
+        table_aliases_ = table_aliases;
     }
     ~ExplainPlan(){}
+};
+
+class LoadPlan : public Plan {
+public:
+    LoadPlan(std::string tab_name, std::string file_name) {
+        Plan::tag = T_Load;
+        tab_name_ = std::move(tab_name);
+        file_name_ = std::move(file_name);
+    }
+    ~LoadPlan(){}
+    std::string tab_name_;
+    std::string file_name_;
 };

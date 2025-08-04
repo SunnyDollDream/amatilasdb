@@ -102,7 +102,8 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "EXPLAIN" { return EXPLAIN; }
 "OUTPUT_FILE"     { return OUTPUT_FILE; }
 "OFF"             { return OFF; }
-"TRUE" { 
+"LOAD" { return LOAD; }
+"TRUE" {
     yylval->sv_bool = true;
     return VALUE_BOOL; 
 }
