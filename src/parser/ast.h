@@ -38,7 +38,7 @@ namespace ast {
     };
 
     enum SetKnobType {
-        EnableNestLoop, EnableSortMerge
+        EnableNestLoop, EnableSortMerge, OutputFile
     };
 
 // Base class for tree nodes

@@ -18,6 +18,8 @@ See the Mulan PSL v2 for more details. */
 #include "defs.h"
 #include "record/rm_defs.h"
 
+// 全局变量：控制输出文件开关
+extern bool g_enable_output_file;
 
 struct TabCol {
     std::string tab_name;
