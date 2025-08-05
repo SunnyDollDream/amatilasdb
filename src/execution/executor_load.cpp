@@ -8,8 +8,16 @@ void LoadExecutor::load_data_from_file() {
     }
     
     std::string line;
+    bool is_first_line = true;  // 添加标志跟踪是否是第一行
+    
     while (std::getline(file, line)) {
         if (line.empty()) continue;
+        
+        // 跳过第一行（列名行）
+        if (is_first_line) {
+            is_first_line = false;
+            continue;
+        }
         
         std::vector<Value> row;
         std::stringstream ss(line);
