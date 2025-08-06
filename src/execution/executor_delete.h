@@ -43,9 +43,17 @@ public:
     //2t
     std::unique_ptr<RmRecord> Next() override
     {
-        for (auto &rid : rids_)
-        {
-            // 在删除之前获取原始记录以支持回滚
+        for (auto &rid : rids_) {
+            // 为MV2PL获取行级排他锁
+            if (context_->lock_mgr_) {
+                bool lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
+                    context_->txn_, rid, fh_->GetFd());
+                if (!lock_acquired) {
+                    throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                }
+            }
+            
+            // 如果有事务，将原始记录保存到write_set中并记录日志
             if (context_->txn_ != nullptr) {
                 auto original_record = fh_->get_record(rid, context_);
                 auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);

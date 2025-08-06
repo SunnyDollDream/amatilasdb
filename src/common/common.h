@@ -40,10 +40,12 @@ struct Value {
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 
-    Value() {
-        type = TYPE_INT;
-        int_val = 0;
-    }
+    Value() = default;
+    ~Value() = default;
+    Value(const Value& other) = default;
+    Value& operator=(const Value& other) = default;
+    Value(Value&& other) noexcept = default;
+    Value& operator=(Value&& other) noexcept = default;
 
     Value(ColType type_, char *val, int len) {
         type = type_;

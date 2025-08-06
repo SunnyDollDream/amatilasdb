@@ -59,6 +59,15 @@ public:
         RmRecord old_rec;
         RmRecord new_rec;
         for (auto &rid: rids_) {
+            // 为MV2PL获取行级排他锁
+            if (context_->lock_mgr_) {
+                bool lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
+                    context_->txn_, rid, fh_->GetFd());
+                if (!lock_acquired) {
+                    throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                }
+            }
+            
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
 

@@ -12,6 +12,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "defs.h"
 #include "storage/buffer_pool_manager.h"
+#include <iostream>
+#include <cstring>
 
 constexpr int RM_NO_PAGE = -1;
 constexpr int RM_FILE_HDR_PAGE = 0;
@@ -50,7 +52,7 @@ struct RmRecord {
     int size;    // 记录的大小
     bool allocated_ = false;    // 是否已经为数据分配空间
 
-    RmRecord() = default;
+    RmRecord() : data(nullptr), size(0), allocated_(false) {}
 
     RmRecord(const RmRecord& other) {
         size = other.size;
@@ -72,6 +74,39 @@ struct RmRecord {
         }
         return *this;
     };
+
+    // 移动构造函数
+    RmRecord(RmRecord&& other) noexcept {
+        size = other.size;
+        data = other.data;
+        allocated_ = other.allocated_;
+        
+        // 清空源对象
+        other.data = nullptr;
+        other.allocated_ = false;
+        other.size = 0;
+    }
+
+    // 移动赋值运算符
+    RmRecord& operator=(RmRecord&& other) noexcept {
+        if (this != &other) {
+            // 释放当前资源
+            if(allocated_ && data != nullptr) {
+                delete[] data;
+            }
+            
+            // 移动资源
+            size = other.size;
+            data = other.data;
+            allocated_ = other.allocated_;
+            
+            // 清空源对象
+            other.data = nullptr;
+            other.allocated_ = false;
+            other.size = 0;
+        }
+        return *this;
+    }
 
     RmRecord(int size_) {
         size = size_;
@@ -101,7 +136,7 @@ struct RmRecord {
     }
 
     ~RmRecord() {
-        if(allocated_) {
+        if(allocated_ && data != nullptr) {
             delete[] data;
         }
         allocated_ = false;

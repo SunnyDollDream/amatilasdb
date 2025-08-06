@@ -98,12 +98,23 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
 
     // 2 释放锁
     auto lock_set = txn->get_lock_set();
-    for (auto &lock_data_id: *lock_set) {
+    // 创建lock_set的副本来避免在遍历时修改容器
+    std::unordered_set<LockDataId> lock_set_copy = *lock_set;
+    for (auto &lock_data_id: lock_set_copy) {
         lock_manager_->unlock(txn, lock_data_id);
     }
 
     // 3 释放资源
     lock_set->clear();
+    
+    // 释放write_set中的WriteRecord指针
+    auto write_set = txn->get_write_set();
+    std::cout << "[DEBUG] TransactionManager::commit: cleaning write_set with " << write_set->size() << " records" << std::endl;
+    for (auto* write_record : *write_set) {
+        delete write_record;
+    }
+    write_set->clear();
+    std::cout << "[DEBUG] TransactionManager::commit: write_set cleaned" << std::endl;
 
     // 4 日志刷入磁盘
     if (log_manager != nullptr) {
@@ -259,8 +270,13 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
         lock_manager_->unlock(txn, lock_data_id);
     }
 
-    // 3 清空资源
+    // 3 释放资源
     lock_set->clear();
+    
+    // 释放write_set中的WriteRecord指针
+    for (auto* write_record : *write_set) {
+        delete write_record;
+    }
     write_set->clear();
 
     // 4. 刷盘

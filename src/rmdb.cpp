@@ -24,6 +24,7 @@ See the Mulan PSL v2 for more details. */
 #include "portal.h"
 #include "analyze/analyze.h"
 #include "common/common.h"
+#include "transaction/transaction_manager.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
@@ -40,7 +41,7 @@ auto rm_manager = std::make_unique<RmManager>(disk_manager.get(), buffer_pool_ma
 auto ix_manager = std::make_unique<IxManager>(disk_manager.get(), buffer_pool_manager.get());
 auto sm_manager = std::make_unique<SmManager>(disk_manager.get(), buffer_pool_manager.get(), rm_manager.get(), ix_manager.get());
 auto lock_manager = std::make_unique<LockManager>();
-auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get());
+auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get(), ConcurrencyMode::MVCC);
 auto planner = std::make_unique<Planner>(sm_manager.get());
 auto optimizer = std::make_unique<Optimizer>(sm_manager.get(), planner.get());
 auto ql_manager = std::make_unique<QlManager>(sm_manager.get(), txn_manager.get(), nullptr, buffer_pool_manager.get());
@@ -202,7 +203,6 @@ void *client_handler(void *sock_fd)
 
             
             if (g_enable_output_file) {
-                std::cout << "Parser Error能够写入output文件" << g_enable_output_file <<std::endl;
                 std::fstream outfile;
                 outfile.open("output.txt", std::ios::out | std::ios::app);
                 outfile << "failure\n";

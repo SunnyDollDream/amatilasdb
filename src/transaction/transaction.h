@@ -66,7 +66,19 @@ class Transaction {
         thread_id_ = std::this_thread::get_id();
     }
 
-    ~Transaction() = default;
+    ~Transaction() {
+        std::cout << "[DEBUG] Transaction destructor called, txn_id: " << txn_id_ << std::endl;
+        // 注意：write_set中的WriteRecord指针应该在commit或abort时被清理
+        // 这里只检查是否有遗漏的指针
+        if (write_set_ && !write_set_->empty()) {
+            std::cout << "[DEBUG] WARNING: Transaction destructor found " << write_set_->size() << " uncleaned records" << std::endl;
+            for (auto* write_record : *write_set_) {
+                delete write_record;
+            }
+            write_set_->clear();
+        }
+        std::cout << "[DEBUG] Transaction destructor completed" << std::endl;
+    }
 
     inline txn_id_t get_transaction_id() { return txn_id_; }
 

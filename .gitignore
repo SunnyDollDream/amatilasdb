@@ -2,7 +2,7 @@
 .idea/
 .vscode/
 .trae
-.cankao
+cankao
 # macos
 .DS_Store
 .cache

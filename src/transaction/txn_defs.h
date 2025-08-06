@@ -48,7 +48,45 @@ class WriteRecord {
     WriteRecord(WType wtype, const std::string &tab_name, const Rid &rid, const RmRecord &record)
         : wtype_(wtype), tab_name_(tab_name), rid_(rid), record_(record) {}
 
-    ~WriteRecord() = default;
+    // 拷贝构造函数
+    WriteRecord(const WriteRecord& other)
+        : wtype_(other.wtype_), tab_name_(other.tab_name_), rid_(other.rid_), record_(other.record_) {
+        std::cout << "[DEBUG] WriteRecord copy constructor called for table: " << tab_name_ << std::endl;
+    }
+
+    // 拷贝赋值运算符
+    WriteRecord& operator=(const WriteRecord& other) {
+        if (this != &other) {
+            wtype_ = other.wtype_;
+            tab_name_ = other.tab_name_;
+            rid_ = other.rid_;
+            record_ = other.record_;
+            std::cout << "[DEBUG] WriteRecord copy assignment called for table: " << tab_name_ << std::endl;
+        }
+        return *this;
+    }
+
+    // 移动构造函数
+    WriteRecord(WriteRecord&& other) noexcept
+        : wtype_(other.wtype_), tab_name_(std::move(other.tab_name_)), rid_(other.rid_), record_(std::move(other.record_)) {
+        std::cout << "[DEBUG] WriteRecord move constructor called for table: " << tab_name_ << std::endl;
+    }
+
+    // 移动赋值运算符
+    WriteRecord& operator=(WriteRecord&& other) noexcept {
+        if (this != &other) {
+            wtype_ = other.wtype_;
+            tab_name_ = std::move(other.tab_name_);
+            rid_ = other.rid_;
+            record_ = std::move(other.record_);
+            std::cout << "[DEBUG] WriteRecord move assignment called for table: " << tab_name_ << std::endl;
+        }
+        return *this;
+    }
+
+    ~WriteRecord() {
+        std::cout << "[DEBUG] WriteRecord destructor called for table: " << tab_name_ << std::endl;
+    }
 
     inline RmRecord &GetRecord() { return record_; }
 

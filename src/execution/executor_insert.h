@@ -30,9 +30,9 @@ class InsertExecutor : public AbstractExecutor {
     InsertExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<Value> values, Context *context) {
         sm_manager_ = sm_manager;
         tab_ = sm_manager_->db_.get_table(tab_name);
-        values_ = values;
+        values_ = std::move(values);  // 使用移动语义避免不必要的拷贝
         tab_name_ = tab_name;
-        if (values.size() != tab_.cols.size()) {
+        if (values_.size() != tab_.cols.size()) {
             throw InvalidValueCountError();
         }
         fh_ = sm_manager_->fhs_.at(tab_name).get();
@@ -40,42 +40,82 @@ class InsertExecutor : public AbstractExecutor {
     };
 
     std::unique_ptr<RmRecord> Next() override {
+        std::cout << "[DEBUG] InsertExecutor::Next() called for table: " << tab_name_ << std::endl;
+        
         // Make record buffer
+        std::cout << "[DEBUG] Creating RmRecord with size: " << fh_->get_file_hdr().record_size << std::endl;
         RmRecord rec(fh_->get_file_hdr().record_size);
+        std::cout << "[DEBUG] RmRecord created successfully" << std::endl;
         for (size_t i = 0; i < values_.size(); i++) {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
             if (col.type != val.type) {
-                // if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
-                //     val.f_ = (float)val.i_;
-                //     val.type = TYPE_FLOAT;
-                // } else {
-                //     throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
-                // }
+                throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
             }
-            val.init_raw(col.len);
-            memcpy(rec.data + col.offset, val.raw->data, col.len);
+            // 直接将数据写入rec.data，避免创建shared_ptr<RmRecord>
+            if (col.type == TYPE_INT) {
+                *(int *)(rec.data + col.offset) = val.int_val;
+            } else if (col.type == TYPE_FLOAT) {
+                *(float *)(rec.data + col.offset) = val.float_val;
+            } else if (col.type == TYPE_STRING) {
+                memset(rec.data + col.offset, 0, col.len);
+                memcpy(rec.data + col.offset, val.str_val.c_str(), std::min((size_t)col.len, val.str_val.size()));
+            }
         }
 
         // 唯一索引预检查
-        for(auto & index : tab_.indexes) {
-            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
+        std::cout << "[DEBUG] Starting unique index pre-check, number of indexes: " << tab_.indexes.size() << std::endl;
+        for(size_t idx_i = 0; idx_i < tab_.indexes.size(); ++idx_i) {
+            auto & index = tab_.indexes[idx_i];
+            std::cout << "[DEBUG] Processing unique check for index " << idx_i << std::endl;
+            
+            try {
+                auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
+                std::cout << "[DEBUG] Got index handle for unique check " << idx_i << std::endl;
 
-            char* key = new char[index.col_tot_len];
-            int offset = 0;
-            for(size_t j = 0; j < index.col_num; ++j) {
-                memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
-                offset += index.cols[j].len;
+                char* key = new char[index.col_tot_len];
+                std::cout << "[DEBUG] Allocated key buffer for unique check " << idx_i << std::endl;
+                
+                int offset = 0;
+                for(size_t j = 0; j < index.col_num; ++j) {
+                    memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
+                    offset += index.cols[j].len;
+                }
+                std::cout << "[DEBUG] Built key for unique check " << idx_i << std::endl;
+
+                auto leaf_node = ih->find_leaf_page(key,Operation::FIND,context_->txn_).first;
+                std::cout << "[DEBUG] Found leaf page for unique check " << idx_i << std::endl;
+                
+                int idx = leaf_node->lower_bound(key);
+                std::cout << "[DEBUG] Got lower bound for unique check " << idx_i << ", idx: " << idx << std::endl;
+                
+                if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0)) {
+                    delete[] key;
+                    throw RMDBError("insert key not unique! --InsertExecutor::Next()");
+                }
+                
+                delete[] key;
+                std::cout << "[DEBUG] Completed unique check for index " << idx_i << std::endl;
+            } catch (const std::exception& e) {
+                std::cout << "[DEBUG] Exception in unique check " << idx_i << ": " << e.what() << std::endl;
+                throw;
             }
-
-            auto leaf_node = ih->find_leaf_page(key,Operation::FIND,context_->txn_).first;
-            int idx = leaf_node->lower_bound(key);
-            if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0))
-                throw RMDBError("insert key not unique! --InsertExecutor::Next()");
         }
+        std::cout << "[DEBUG] Completed all unique index pre-checks" << std::endl;
 
         // Insert into record file
+        std::cout << "[DEBUG] Inserting record into file" << std::endl;
         rid_ = fh_->insert_record(rec.data, context_);
+        std::cout << "[DEBUG] Record inserted at rid: (" << rid_.page_no << ", " << rid_.slot_no << ")" << std::endl;
+        
+        // 为MV2PL获取行级排他锁
+        if (context_->lock_mgr_) {
+            bool lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
+                context_->txn_, rid_, fh_->GetFd());
+            if (!lock_acquired) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
 
         // 记录INSERT操作到事务的write_set中以支持回滚
         if (context_->txn_ != nullptr) {
@@ -84,20 +124,23 @@ class InsertExecutor : public AbstractExecutor {
             
             // 记录INSERT日志
             if (context_->log_mgr_ != nullptr) {
-                std::cout << "[DEBUG] Creating INSERT log for table: " << tab_name_ << std::endl;
-                RmRecord log_record(rec.size, rec.data);
-                std::cout << "[DEBUG] Created RmRecord for log, size: " << rec.size << std::endl;
-                InsertLogRecord insert_log(context_->txn_->get_transaction_id(), log_record, rid_, tab_name_, context_->txn_->get_prev_lsn());
-                std::cout << "[DEBUG] Created InsertLogRecord" << std::endl;
+                std::cout << "[DEBUG] About to create InsertLogRecord" << std::endl;
+                // 创建一个临时的RmRecord副本用于日志记录，使用拷贝构造函数
+                RmRecord log_rec(rec);
+                // 将原始rec的allocated_设置为false，避免重复释放内存
+                rec.allocated_ = false;
+                InsertLogRecord insert_log(context_->txn_->get_transaction_id(), log_rec, rid_, tab_name_, context_->txn_->get_prev_lsn());
+                std::cout << "[DEBUG] InsertLogRecord created successfully" << std::endl;
                 lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&insert_log);
-                std::cout << "[DEBUG] Added log to buffer, LSN: " << lsn << std::endl;
                 context_->txn_->set_prev_lsn(lsn);
-                std::cout << "[DEBUG] Set prev_lsn for transaction" << std::endl;
+                std::cout << "[DEBUG] Log added to buffer successfully" << std::endl;
             }
         }
 
         // Insert into index
+        std::cout << "[DEBUG] Starting index insertion, number of indexes: " << tab_.indexes.size() << std::endl;
         for(size_t i = 0; i < tab_.indexes.size(); ++i) {
+            std::cout << "[DEBUG] Processing index " << i << std::endl;
             auto& index = tab_.indexes[i];
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
             char* key = new char[index.col_tot_len];
@@ -106,8 +149,15 @@ class InsertExecutor : public AbstractExecutor {
                 memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
                 offset += index.cols[j].len;
             }
+            std::cout << "[DEBUG] Built key for index " << i << ", inserting entry" << std::endl;
             ih->insert_entry(key, rid_, context_->txn_);
+            std::cout << "[DEBUG] Successfully inserted entry into index " << i << std::endl;
+            delete[] key;
         }
+        std::cout << "[DEBUG] Completed all index insertions" << std::endl;
+        std::cout << "[DEBUG] rec object state: allocated_=" << rec.allocated_ << ", data=" << (void*)rec.data << std::endl;
+        std::cout << "[DEBUG] InsertExecutor::Next() about to return" << std::endl;
+        std::cout << "[DEBUG] Function scope ending, local objects will be destructed" << std::endl;
         return nullptr;
     }
     Rid &rid() override { return rid_; }

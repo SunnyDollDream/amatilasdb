@@ -152,6 +152,10 @@ public:
     prev_lsn_ = INVALID_LSN;
   }
   
+  ~InsertLogRecord() {
+    std::cout << "[DEBUG] InsertLogRecord destructor called" << std::endl;
+  }
+  
   InsertLogRecord(txn_id_t txn_id, RmRecord &insert_value, Rid &rid,
                   std::string &table_name, lsn_t prev_lsn) {
     log_type_ = LogType::INSERT;
@@ -160,7 +164,10 @@ public:
     prev_lsn_ = prev_lsn;
     table_name_ = table_name;
     rid_ = rid;
-    insert_value_ = insert_value;
+    // 在构造函数体内进行深拷贝，确保数据安全
+    std::cout << "[DEBUG] InsertLogRecord constructor: copying RmRecord" << std::endl;
+    insert_value_ = insert_value;  // 使用拷贝赋值运算符进行深拷贝
+    std::cout << "[DEBUG] InsertLogRecord constructor: RmRecord copied successfully" << std::endl;
 
     log_tot_len_ = LOG_HEADER_SIZE + sizeof(rid_) + sizeof(int) +
                    table_name_.size() + sizeof(int) + insert_value_.size;
@@ -186,6 +193,17 @@ public:
     int insert_value_size = insert_value_.size;
     memcpy(dest + offset, &insert_value_size, sizeof(int));
     offset += sizeof(int);
+    
+    // 添加安全检查
+    if (insert_value_.data == nullptr) {
+        std::cout << "[ERROR] insert_value_.data is nullptr in serialize!" << std::endl;
+        throw std::runtime_error("insert_value_.data is nullptr");
+    }
+    if (insert_value_size <= 0) {
+        std::cout << "[ERROR] insert_value_size <= 0: " << insert_value_size << std::endl;
+        throw std::runtime_error("invalid insert_value_size");
+    }
+    
     memcpy(dest + offset, insert_value_.data, insert_value_size);
   }
   // 从src中反序列化出一条Insert日志记录
