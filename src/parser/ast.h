@@ -218,10 +218,18 @@ namespace ast {
 
         //2t增量更新add
         bool isAdd;
+        //2t增量更新subtract
+        bool isSubtract;
 
 
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
-                col_name(std::move(col_name_)), val(std::move(val_)) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false), isSubtract(false) {}
+        
+        SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_) :
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(false) {}
+        
+        SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_, bool is_subtract_) :
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(is_subtract_) {}
     };
 
     struct BinaryExpr : public TreeNode {

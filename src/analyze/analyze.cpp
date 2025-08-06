@@ -110,7 +110,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                     {.tab_name = x->tab_name, .col_name = set->col_name},
                     // 转换为内部 Value 类型
                     convert_sv_value(set->val),
-                    set->isAdd};
+                    set->isAdd,
+                    set->isSubtract};
 
             query->set_clauses.push_back(set_item);
         }
