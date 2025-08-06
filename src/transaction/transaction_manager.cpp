@@ -266,7 +266,9 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
 
     // 2 释放锁
     auto lock_set = txn->get_lock_set();
-    for (auto &lock_data_id: *lock_set) {
+    // 创建lock_set的副本，避免在遍历时修改原容器导致迭代器失效
+    auto lock_set_copy = *lock_set;
+    for (auto &lock_data_id: lock_set_copy) {
         lock_manager_->unlock(txn, lock_data_id);
     }
 

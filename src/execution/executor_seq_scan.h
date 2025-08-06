@@ -143,6 +143,15 @@ public:
 
     std::unique_ptr<RmRecord> Next() override
     {
+        // 为MV2PL先获取表级意向共享锁
+        if (context_->lock_mgr_) {
+            bool table_lock_acquired = context_->lock_mgr_->lock_IS_on_table(
+                context_->txn_, fh_->GetFd());
+            if (!table_lock_acquired) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
         // 为MV2PL获取行级共享锁
         if (context_->lock_mgr_) {
             bool lock_acquired = context_->lock_mgr_->lock_shared_on_record(

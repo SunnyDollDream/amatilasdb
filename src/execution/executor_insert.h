@@ -108,6 +108,15 @@ class InsertExecutor : public AbstractExecutor {
         rid_ = fh_->insert_record(rec.data, context_);
         std::cout << "[DEBUG] Record inserted at rid: (" << rid_.page_no << ", " << rid_.slot_no << ")" << std::endl;
         
+        // 为MV2PL先获取表级意向排他锁
+        if (context_->lock_mgr_) {
+            bool table_lock_acquired = context_->lock_mgr_->lock_IX_on_table(
+                context_->txn_, fh_->GetFd());
+            if (!table_lock_acquired) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
         // 为MV2PL获取行级排他锁
         if (context_->lock_mgr_) {
             bool lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
