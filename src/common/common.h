@@ -201,4 +201,5 @@ struct SetClause {
     //2t
     bool is_add;
     bool is_subtract;
+    bool is_multiply;
 };

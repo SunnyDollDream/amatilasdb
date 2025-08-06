@@ -501,7 +501,7 @@ setClause:
             yyerror(&@1, "Column name mismatch in SET clause");
             YYERROR;
         }
-        $$ = std::make_shared<SetClause>($1, $5, true, false);
+        $$ = std::make_shared<SetClause>($1, $5, true, false, false);
     }
     |   colName '=' colName '-' value
     {
@@ -511,7 +511,17 @@ setClause:
             yyerror(&@1, "Column name mismatch in SET clause");
             YYERROR;
         }
-        $$ = std::make_shared<SetClause>($1, $5, false, true);
+        $$ = std::make_shared<SetClause>($1, $5, false, true, false);
+    }
+    |   colName '=' colName '*' value
+    {
+        std::cerr << "DEBUG: Parsing multiplication SET clause: " << $1 << " = " << $3 << " * " << std::endl;
+        // 检查左边的列名和右边表达式中的列名是否相同
+        if ($1 != $3) {
+            yyerror(&@1, "Column name mismatch in SET clause");
+            YYERROR;
+        }
+        $$ = std::make_shared<SetClause>($1, $5, false, false, true);
     }
     ;
 

@@ -52,7 +52,7 @@ public:
             } else if (lhs_col->type != set_clause.rhs.type) {
                 throw IncompatibleTypeError(coltype2str(lhs_col->type), coltype2str(set_clause.rhs.type));
             }
-            if (!set_clause.is_add && !set_clause.is_subtract) {
+            if (!set_clause.is_add && !set_clause.is_subtract && !set_clause.is_multiply) {
                 set_clause.rhs.init_raw(lhs_col->len);
             }
         }
@@ -67,7 +67,7 @@ public:
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {
                 auto col = tab_.get_col(set.lhs.col_name);
-                if (!set.is_add && !set.is_subtract) {
+                if (!set.is_add && !set.is_subtract && !set.is_multiply) {
                     memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
                 } else if (set.is_add) {
                     std::shared_ptr<RmRecord> raw = std::make_shared<RmRecord>(col->len);
@@ -85,6 +85,15 @@ public:
                     } else if (set.rhs.type == TYPE_FLOAT) {
                         *(float *) (raw->data) =
                                 *reinterpret_cast<float *>(rec->data + col->offset) - set.rhs.float_val;
+                    }
+                    memcpy(rec->data + col->offset, raw->data, col->len);
+                } else if (set.is_multiply) {
+                    std::shared_ptr<RmRecord> raw = std::make_shared<RmRecord>(col->len);
+                    if (set.rhs.type == TYPE_INT) {
+                        *(int *) (raw->data) = *reinterpret_cast<int *>(rec->data + col->offset) * set.rhs.int_val;
+                    } else if (set.rhs.type == TYPE_FLOAT) {
+                        *(float *) (raw->data) =
+                                *reinterpret_cast<float *>(rec->data + col->offset) * set.rhs.float_val;
                     }
                     memcpy(rec->data + col->offset, raw->data, col->len);
                 }
