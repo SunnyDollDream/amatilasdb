@@ -1427,9 +1427,6 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
     } else if (auto x = std::dynamic_pointer_cast<ast::CreateCheckpoint>(query->parse)) {
         // create checkpoint
         plannerRoot = std::make_shared<OtherPlan>(T_CreateCheckpoint, "");
-    } else if (auto x = std::dynamic_pointer_cast<ast::LoadStmt>(query->parse)) {
-        // load data
-        plannerRoot = std::make_shared<LoadPlan>(x->tab_name, x->file_name);
     } else {
         throw InternalError("Unexpected AST root");
     }
