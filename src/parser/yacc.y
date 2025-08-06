@@ -22,7 +22,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF LOAD
 
 //AGG OPS
 %token AVG SUM COUNT MAX MIN
@@ -197,6 +197,10 @@ dml:
     |   UPDATE tbName SET setClauses optWhereClause
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
+    }
+    |   LOAD VALUE_STRING INTO tbName
+    {
+        $$ = std::make_shared<LoadStmt>($2, $4);
     }
     |   SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause opt_limit_clause
     {
@@ -586,12 +590,26 @@ tableList:
         $$.joins = std::vector<std::shared_ptr<JoinExpr>>{};
         $$.table_aliases = std::map<std::string, std::string>{};
     }
+    |   tbName IDENTIFIER
+    {
+        $$.tables = std::vector<std::string>{$1};
+        $$.joins = std::vector<std::shared_ptr<JoinExpr>>{};
+        $$.table_aliases = std::map<std::string, std::string>{{$2, $1}};
+    }
     |   tableList ',' tbName
     {
         $$.tables = $1.tables;
         $$.tables.push_back($3);
         $$.joins = $1.joins;
         $$.table_aliases = $1.table_aliases;
+    }
+    |   tableList ',' tbName IDENTIFIER
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($3);
+        $$.joins = $1.joins;
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$4] = $3;
     }
     |   tableList JOIN tbName ON condition
     {
@@ -601,6 +619,15 @@ tableList:
         $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $3, std::vector<std::shared_ptr<BinaryExpr>>{$5}, INNER_JOIN));
         $$.table_aliases = $1.table_aliases;
     }
+    |   tableList JOIN tbName IDENTIFIER ON condition
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($3);
+        $$.joins = $1.joins;
+        $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $3, std::vector<std::shared_ptr<BinaryExpr>>{$6}, INNER_JOIN));
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$4] = $3;
+    }
     |   tableList SEMI JOIN tbName ON condition
     {
         $$.tables = $1.tables;
@@ -608,6 +635,15 @@ tableList:
         $$.joins = $1.joins;
         $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$6}, SEMI_JOIN));
         $$.table_aliases = $1.table_aliases;
+    }
+    |   tableList SEMI JOIN tbName IDENTIFIER ON condition
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($4);
+        $$.joins = $1.joins;
+        $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$7}, SEMI_JOIN));
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$5] = $4;
     }
     ;
 
