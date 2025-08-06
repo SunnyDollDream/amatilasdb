@@ -112,7 +112,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                     convert_sv_value(set->val),
                     set->isAdd,
                     set->isSubtract,
-                    set->isMultiply};
+                    set->isMultiply,
+                    set->isDivide};
 
             query->set_clauses.push_back(set_item);
         }

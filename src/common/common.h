@@ -198,8 +198,9 @@ struct SetClause {
     TabCol lhs;
     Value rhs;
 
-    //2t
+    //
     bool is_add;
     bool is_subtract;
     bool is_multiply;
+    bool is_divide;
 };

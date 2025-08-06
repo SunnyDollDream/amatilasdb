@@ -216,25 +216,30 @@ namespace ast {
         std::string col_name;
         std::shared_ptr<Value> val;
 
-        //2t增量更新add
+        //增量更新add
         bool isAdd;
-        //2t增量更新subtract
+        //增量更新subtract
         bool isSubtract;
-        //2t增量更新multiply
+        //增量更新multiply
         bool isMultiply;
+        //增量更新divide
+        bool isDivide;
 
 
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false), isSubtract(false), isMultiply(false) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false), isSubtract(false), isMultiply(false), isDivide(false) {}
         
         SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(false), isMultiply(false) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(false), isMultiply(false), isDivide(false) {}
         
         SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_, bool is_subtract_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(is_subtract_), isMultiply(false) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(is_subtract_), isMultiply(false), isDivide(false) {}
         
         SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_, bool is_subtract_, bool is_multiply_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(is_subtract_), isMultiply(is_multiply_) {}
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(is_subtract_), isMultiply(is_multiply_), isDivide(false) {}
+        
+        SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_, bool is_subtract_, bool is_multiply_, bool is_divide_) :
+                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_), isSubtract(is_subtract_), isMultiply(is_multiply_), isDivide(is_divide_) {}
     };
 
     struct BinaryExpr : public TreeNode {
