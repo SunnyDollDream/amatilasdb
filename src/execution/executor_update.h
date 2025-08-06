@@ -68,8 +68,8 @@ public:
             for (auto &set: set_clauses_) {
                 auto col = tab_.get_col(set.lhs.col_name);
                 if (!set.is_add) {
-                    memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
-                } else if (set.is_add) {
+                   memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
+                } else{
                     std::shared_ptr<RmRecord> raw = std::make_shared<RmRecord>(col->len);
                     if (set.rhs.type == TYPE_INT) {
                         *(int *) (raw->data) = *reinterpret_cast<int *>(rec->data + col->offset) + set.rhs.int_val;

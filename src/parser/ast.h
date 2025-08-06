@@ -220,10 +220,7 @@ namespace ast {
         bool isAdd;
 
         SetClause(std::string col_name_, std::shared_ptr<Value> val_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(false) {}
-        
-        SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool is_add_) :
-                col_name(std::move(col_name_)), val(std::move(val_)), isAdd(is_add_) {}
+                col_name(std::move(col_name_)), val(std::move(val_)) {}
     };
 
     struct BinaryExpr : public TreeNode {
