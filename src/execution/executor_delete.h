@@ -64,7 +64,7 @@ public:
             
             // 如果有事务，将原始记录保存到write_set中并记录日志
             if (context_->txn_ != nullptr) {
-                auto original_record = fh_->get_record(rid, context_);
+                auto original_record = fh_->get_record(rid, context_, tab_name_);
                 auto write_record = new WriteRecord(WType::DELETE_TUPLE, tab_name_, rid, *original_record);
                 context_->txn_->append_write_record(write_record);
                 
@@ -82,7 +82,7 @@ public:
                 char key[index.col_tot_len];
                 int offset = 0;
                 for (int i =0;i < index.col_num;i++ ){
-                    memcpy(key + offset,fh_->get_record(rid,context_)->data + index.cols[i].offset, index.cols[i].len);
+                    memcpy(key + offset,fh_->get_record(rid,context_, tab_name_)->data + index.cols[i].offset, index.cols[i].len);
                     offset = offset + index.cols[i].len;
                 }
                 ix_handler->delete_entry(key,context_->txn_);

@@ -116,7 +116,7 @@ public:
         scan_ = std::make_unique<RmScan>(fh_);
         while (!scan_->is_end())
         {
-            auto rec = fh_->get_record(scan_->rid(), context_);
+            auto rec = fh_->get_record(scan_->rid(), context_, tab_name_);
             if (check_cons(fed_conds_, rec.get(), cols_))
             {
                 rid_ = scan_->rid();
@@ -131,7 +131,7 @@ public:
         scan_->next();
         while (!scan_->is_end())
         {
-            auto rec = fh_->get_record(scan_->rid(), context_);
+            auto rec = fh_->get_record(scan_->rid(), context_, tab_name_);
             if (check_cons(fed_conds_, rec.get(), cols_))
             {
                 rid_ = scan_->rid();
@@ -160,7 +160,7 @@ public:
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
         }
-        return fh_->get_record(rid_, context_);
+        return fh_->get_record(rid_, context_, tab_name_);
     }
 
     size_t tupleLen() const override

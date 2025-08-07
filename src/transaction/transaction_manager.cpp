@@ -410,6 +410,91 @@ timestamp_t TransactionManager::GetWatermark() {
 }
 
 /**
+ * @description: MVCC可见性判断：判断给定版本对当前事务是否可见
+ * @param {Transaction*} txn 事务指针
+ * @param {txn_id_t} version_txn_id 版本事务ID
+ * @param {timestamp_t} version_ts 版本时间戳
+ * @return {bool} 是否可见
+ */
+bool TransactionManager::IsVisible(Transaction* txn, txn_id_t version_txn_id, timestamp_t version_ts) {
+    // 如果是当前事务修改的，则可见
+    if (version_txn_id == txn->get_transaction_id()) {
+        return true;
+    }
+    
+    // 获取修改事务
+    auto modifier_txn = get_transaction(version_txn_id);
+    if (modifier_txn == nullptr) {
+        // 修改事务已经不存在，检查时间戳
+        return version_ts < txn->get_start_ts();
+    }
+    
+    // 如果修改事务还在运行或者已经中止，则不可见
+    if (modifier_txn->get_state() == TransactionState::DEFAULT ||
+        modifier_txn->get_state() == TransactionState::GROWING ||
+        modifier_txn->get_state() == TransactionState::SHRINKING ||
+        modifier_txn->get_state() == TransactionState::ABORTED) {
+        return false;
+    }
+    
+    // 如果修改事务已经提交，检查时间戳
+    if (modifier_txn->get_state() == TransactionState::COMMITTED) {
+        return modifier_txn->get_commit_ts() < txn->get_start_ts();
+    }
+    
+    return false;
+}
+
+/**
+ * @description: 重构元组：根据undo日志链重构指定版本的元组
+ * @param {RmRecord*} base_record 基础记录
+ * @param {UndoLink} undo_link undo链接
+ * @param {Transaction*} txn 事务指针
+ * @param {std::string} table_name 表名
+ * @return {std::unique_ptr<RmRecord>} 重构的记录
+ */
+std::unique_ptr<RmRecord> TransactionManager::ReconstructTuple(const RmRecord* base_record, 
+                                                               UndoLink undo_link, 
+                                                               Transaction* txn, 
+                                                               const std::string& table_name) {
+    if (!undo_link.IsValid()) {
+        // 没有undo链接，返回基础记录的副本
+        return std::make_unique<RmRecord>(base_record->size, base_record->data);
+    }
+    
+    // 创建基础记录的副本
+    auto result = std::make_unique<RmRecord>(base_record->size, base_record->data);
+    
+    // 沿着undo链向前回溯
+    auto current_undo_link = undo_link;
+    while (current_undo_link.IsValid()) {
+        auto undo_log_opt = GetUndoLogOptional(current_undo_link);
+        if (!undo_log_opt.has_value()) {
+            break;
+        }
+        
+        auto undo_log = undo_log_opt.value();
+        auto modifier_txn_id = current_undo_link.prev_txn_;
+        
+        // 检查这个版本对当前事务是否可见
+        if (!IsVisible(txn, modifier_txn_id, undo_log.ts_)) {
+            // 如果不可见，需要应用undo日志来回溯到更早的版本
+            if (undo_log.tuple_test_ != nullptr) {
+                result = std::make_unique<RmRecord>(undo_log.tuple_test_->size, undo_log.tuple_test_->data);
+            }
+        } else {
+            // 如果可见，停止回溯
+            break;
+        }
+        
+        // 移动到下一个undo链接
+        current_undo_link = undo_log.prev_version_;
+    }
+    
+    return result;
+}
+
+/**
  * @description: 垃圾回收
  */
 void TransactionManager::GarbageCollection() {

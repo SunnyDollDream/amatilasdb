@@ -9,6 +9,7 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "rm_file_handle.h"
+#include "transaction/transaction_manager.h"
 
 void update_file_hdr(DiskManager* disk_manager, int fd, const RmFileHdr& file_hdr) {
     disk_manager->write_page(fd, RM_FILE_HDR_PAGE, (char*)&file_hdr, sizeof(RmFileHdr));
@@ -17,20 +18,55 @@ void update_file_hdr(DiskManager* disk_manager, int fd, const RmFileHdr& file_hd
  * @description: 获取当前表中记录号为rid的记录
  * @param {Rid&} rid 记录号，指定记录的位置
  * @param {Context*} context
+ * @param {std::string&} table_name 表名
  * @return {unique_ptr<RmRecord>} rid对应的记录对象指针
  */
-std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* context) const {
+std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* context, const std::string& table_name) const {
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
 
     if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-        throw RecordNotFoundError(rid.page_no, rid.slot_no); // 明确异常类型
+        throw RecordNotFoundError(rid.page_no, rid.slot_no);
     }
 
     char* slot_data = page_handle.get_slot(rid.slot_no);
     auto record = std::make_unique<RmRecord>(file_hdr_.record_size, slot_data);
+    
+    // MVCC可见性判断
+    if (context != nullptr && context->txn_ != nullptr && context->txn_mgr_ != nullptr && !table_name.empty()) {
+        // 获取版本链接信息
+        auto version_link = context->txn_mgr_->GetVersionLink(rid, table_name);
+        
+        if (version_link.has_value()) {
+            // 检查当前版本是否可见
+            bool is_visible = true;
+            
+            // 如果有版本链接，需要检查可见性
+            if (version_link->prev_.IsValid()) {
+                auto undo_link = version_link->prev_;
+                
+                // 获取修改该记录的事务ID
+                auto modifier_txn_id = undo_link.prev_txn_;
+                
+                // 获取undo日志来获取时间戳
+                auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(undo_link);
+                if (undo_log_opt.has_value()) {
+                    auto undo_log = undo_log_opt.value();
+                    
+                    // 检查可见性
+                    is_visible = context->txn_mgr_->IsVisible(context->txn_, modifier_txn_id, undo_log.ts_);
+                    
+                    // 如果当前版本不可见，需要重构元组
+                    if (!is_visible) {
+                        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                        return context->txn_mgr_->ReconstructTuple(record.get(), undo_link, context->txn_, table_name);
+                    }
+                }
+            }
+        }
+    }
+    
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-
     return record;
 }
 

@@ -78,9 +78,9 @@ public:
             }
             
             // 先获取原始记录用于事务回滚
-            auto original_rec = fh_->get_record(rid, context_);
+            auto original_rec = fh_->get_record(rid, context_, tab_name_);
 
-            auto rec = fh_->get_record(rid, context_);
+            auto rec = fh_->get_record(rid, context_, tab_name_);
             old_rec = *rec;
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {

@@ -153,6 +153,15 @@ public:
   /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
   void GarbageCollection();
 
+  /** @brief MVCC可见性判断：判断给定版本对当前事务是否可见 */
+  bool IsVisible(Transaction* txn, txn_id_t version_txn_id, timestamp_t version_ts);
+
+  /** @brief 重构元组：根据undo日志链重构指定版本的元组 */
+  std::unique_ptr<RmRecord> ReconstructTuple(const RmRecord* base_record, 
+                                             UndoLink undo_link, 
+                                             Transaction* txn, 
+                                             const std::string& table_name);
+
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
     std::optional<VersionUndoLink> version_link_;

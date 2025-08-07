@@ -143,7 +143,7 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         while(!scan_->is_end()){
             rid_ = scan_->rid();
-            auto record = fh_->get_record(rid_,context_);
+            auto record = fh_->get_record(rid_,context_, tab_name_);
             if(check_cons(conds_,record.get(),cols_)){
                 context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
                 break;
@@ -156,7 +156,7 @@ class IndexScanExecutor : public AbstractExecutor {
         scan_->next();
         while(!scan_->is_end()){
             rid_ = scan_->rid();
-            auto record = fh_->get_record(rid_,context_);
+            auto record = fh_->get_record(rid_,context_, tab_name_);
             if(check_cons(conds_,record.get(),cols_)){
                 context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
                 break;
@@ -166,7 +166,7 @@ class IndexScanExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        return scan_->is_end()? nullptr:fh_->get_record(rid(),context_);
+        return scan_->is_end()? nullptr:fh_->get_record(rid(),context_, tab_name_);
     }
 
     Rid &rid() override { return rid_; }
