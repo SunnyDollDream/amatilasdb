@@ -14,6 +14,13 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm_file_handle.h"
 #include "sm_defs.h"
 #include "sm_meta.h"
+#include <thread>
+#include <mutex>
+#include <atomic>
+#include <future>
+#include <charconv>
+#include <sys/mman.h>
+#include <string_view>
 #include "common/context.h"
 
 class Context;
@@ -89,4 +96,16 @@ class SmManager {
     // 用于故障恢复时重建索引
     void redo_index(const std::string& tab_name, const TabMeta& table_meta, 
                     const std::vector<std::string>& col_names, const std::string& index_name, Context* context);
+    
+    // 处理load指令
+    void handle_load_command(const std::string& command, Context* context);
+    
+    // 多线程CSV处理辅助方法
+    int process_chunk(char* chunk_start, size_t chunk_len, TabMeta& tab_meta,
+                     const std::vector<ColType>& col_types,
+                     const std::vector<int>& col_offsets,
+                     const std::vector<int>& col_lens,
+                     int record_size, RmFileHandle* file_handle,
+                     std::mutex& insert_mutex, std::atomic<int>& total_records,
+                     int batch_size);
 };

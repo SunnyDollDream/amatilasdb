@@ -128,12 +128,58 @@ void *client_handler(void *sock_fd)
 
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
-                SetTransaction(&txn_id, context);
+        SetTransaction(&txn_id, context);
 
-        // 用于判断是否已经调用了yy_delete_buffer来删除buf
-        bool finish_analyze = false;
-        pthread_mutex_lock(buffer_mutex);
-        YY_BUFFER_STATE buf = yy_scan_string(data_recv);
+        // 检查是否是load指令，如果是则特殊处理
+        std::string sql_str(data_recv);
+        // 去除前后空白字符
+        size_t start = sql_str.find_first_not_of(" \t\n\r");
+        if (start != std::string::npos) {
+            sql_str = sql_str.substr(start);
+        }
+        
+        // 检查是否以"load"开头（不区分大小写）
+        if (sql_str.length() >= 4 && 
+            (sql_str.substr(0, 4) == "load" || sql_str.substr(0, 4) == "LOAD")) {
+            try {
+                // 处理load指令
+                sm_manager->handle_load_command(sql_str, context);
+                
+                // 返回成功信息
+                std::string success_msg = "Load completed successfully\n";
+                memcpy(data_send, success_msg.c_str(), success_msg.length());
+                data_send[success_msg.length()] = '\0';
+                offset = success_msg.length();
+                
+                if (g_enable_output_file) {
+                    std::fstream outfile;
+                    outfile.open("output.txt", std::ios::out | std::ios::app);
+                    outfile << "success\n";
+                    outfile.close();
+                }
+            }
+            catch (RMDBError &e) {
+                // 处理load指令错误
+                std::cerr << e.what() << std::endl;
+                memcpy(data_send, e.what(), e.get_msg_len());
+                data_send[e.get_msg_len()] = '\n';
+                data_send[e.get_msg_len() + 1] = '\0';
+                offset = e.get_msg_len() + 1;
+                
+                if (g_enable_output_file) {
+                    std::fstream outfile;
+                    outfile.open("output.txt", std::ios::out | std::ios::app);
+                    outfile << "failure\n";
+                    outfile.close();
+                }
+            }
+        }
+        else {
+            // 正常的SQL解析流程
+            // 用于判断是否已经调用了yy_delete_buffer来删除buf
+            bool finish_analyze = false;
+            pthread_mutex_lock(buffer_mutex);
+            YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0)
         {
             if (ast::parse_tree != nullptr)
@@ -209,18 +255,20 @@ void *client_handler(void *sock_fd)
                 outfile.close();
             }
         }
-        if (finish_analyze == false)
-        {
-            yy_delete_buffer(buf);
-            // pthread_mutex_unlock(buffer_mutex);
-        }
+            if (finish_analyze == false)
+            {
+                yy_delete_buffer(buf);
+                // pthread_mutex_unlock(buffer_mutex);
+            }
+            pthread_mutex_unlock(buffer_mutex);
+        } // 结束正常SQL解析流程的else块
+        
         // future TODO: 格式化 sql_handler.result, 传给客户端
         // send result with fixed format, use protobuf in the future
         if (write(fd, data_send, offset + 1) == -1)
         {
             break;
         }
-        pthread_mutex_unlock(buffer_mutex);
         // 如果是单条语句，需要按照一个完整的事务来执行，所以执行完当前语句后，自动提交事务
         if(context->txn_->get_txn_mode() == false)
         {
