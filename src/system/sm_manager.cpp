@@ -775,22 +775,22 @@ void SmManager::handle_load_command(const std::string& command, Context* context
                             
                             switch (col_types[j]) {
                                 case TYPE_INT: {
-                                    int val = 0;
-                                    auto result = std::from_chars(field.data(), field.data() + field.size(), val);
-                                    if (result.ec == std::errc()) {
+                                    try {
+                                        std::string str(field.data(), field.size());
+                                        int val = std::stoi(str);
                                         memcpy(data_ptr, &val, sizeof(int));
-                                    } else {
+                                    } catch (const std::exception&) {
                                         valid_record = false;
                                     }
                                     data_ptr += sizeof(int);
                                     break;
                                 }
                                 case TYPE_FLOAT: {
-                                    float val = 0.0f;
-                                    auto result = std::from_chars(field.data(), field.data() + field.size(), val);
-                                    if (result.ec == std::errc()) {
+                                    try {
+                                        std::string str(field.data(), field.size());
+                                        float val = std::stof(str);
                                         memcpy(data_ptr, &val, sizeof(float));
-                                    } else {
+                                    } catch (const std::exception&) {
                                         valid_record = false;
                                     }
                                     data_ptr += sizeof(float);
