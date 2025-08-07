@@ -36,10 +36,10 @@ white_space [ \t]+
 new_line "\r"|"\n"|"\r\n"
 sign "+"|"-"
 identifier {alpha}(_|{alpha}|{digit})*
-value_int {sign}?{digit}+
-value_float {sign}?{digit}+\.({digit}+)?
+value_int {digit}+
+value_float {digit}+\.({digit}+)?
 value_string '[^']*'
-single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
+single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."|"+"|"-"|"/"
 
 %x STATE_COMMENT
 
@@ -115,9 +115,13 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 ">=" { return GEQ; }
 "<=" { return LEQ; }
 "<>" { return NEQ; }
-{single_op} { return yytext[0]; }
+{single_op} { 
+    std::cerr << "DEBUG: Lexer found single_op: '" << yytext[0] << "'" << std::endl;
+    return yytext[0]; 
+}
     /* id */
 {identifier} {
+    std::cerr << "DEBUG: Lexer found IDENTIFIER: " << yytext << std::endl;
     yylval->sv_str = yytext;
     return IDENTIFIER;
 }
@@ -127,6 +131,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
     return VALUE_INT;
 }
 {value_float} {
+    std::cerr << "DEBUG: Lexer found VALUE_FLOAT: " << yytext << std::endl;
     yylval->sv_float = atof(yytext);
     return VALUE_FLOAT;
 }
