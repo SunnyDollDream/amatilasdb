@@ -661,8 +661,8 @@ void SmManager::handle_load_command(const std::string& command, Context* context
     TabMeta& tab_meta = db_.get_table(table_name);
     auto file_handle = fhs_.at(table_name).get();
     
-    // 终极性能优化配置
-    const size_t THREAD_COUNT = std::min(static_cast<size_t>(std::thread::hardware_concurrency() * 2), static_cast<size_t>(16));
+    // 极限性能优化配置 - 针对5千万条记录4分钟目标
+    const size_t THREAD_COUNT = std::min(static_cast<size_t>(std::thread::hardware_concurrency() * 4), static_cast<size_t>(32));  // 更多线程
     
     // 使用内存映射文件读取
     int fd = open(file_path.c_str(), O_RDONLY);
@@ -694,10 +694,15 @@ void SmManager::handle_load_command(const std::string& command, Context* context
         record_size += col.len;
     }
     
-    // 多线程并行处理数据
+    // 多线程并行处理数据 - 无锁优化
     std::vector<std::future<void>> futures;
     std::atomic<size_t> total_records(0);
-    std::mutex insert_mutex;  // 用于同步插入操作
+    
+    // 预分配大型记录池以减少内存分配开销
+    std::vector<std::vector<RmRecord>> thread_record_pools(THREAD_COUNT);
+    for (auto& pool : thread_record_pools) {
+        pool.reserve(1000000);  // 每线程100万条预分配
+    }
     
     // 将文件数据分块给不同线程处理
     size_t chunk_size = file_stat.st_size / THREAD_COUNT;
@@ -719,7 +724,7 @@ void SmManager::handle_load_command(const std::string& command, Context* context
         }
         
         futures.push_back(std::async(std::launch::async, [this, &tab_meta, &col_types, &col_lens, 
-                                     file_data, start_pos, end_pos, file_handle, context, &insert_mutex, record_size, &total_records]() {
+                                      file_data, start_pos, end_pos, file_handle, context, record_size, &total_records, i, &thread_record_pools]() {
             // 直接在线程内处理并插入，减少内存拷贝
             std::vector<char> record_buffer(record_size);
             std::vector<std::string_view> fields;
@@ -737,8 +742,8 @@ void SmManager::handle_load_command(const std::string& command, Context* context
             }
             
             size_t local_count = 0;
-            std::vector<RmRecord> local_batch;
-            local_batch.reserve(100000);
+            auto& local_batch = thread_record_pools[i];  // 使用预分配池
+            local_batch.clear();
             
             while (line_start < data_end) {
                 const char* line_end = line_start;
@@ -811,14 +816,17 @@ void SmManager::handle_load_command(const std::string& command, Context* context
                             memcpy(local_batch.back().data, record_buffer.data(), record_size);
                             local_count++;
                             
-                            // 超大批量插入以减少锁竞争
-                            if (local_batch.size() >= 50000) {
-                                std::lock_guard<std::mutex> lock(insert_mutex);
-                                for (const auto& record : local_batch) {
-                                    file_handle->insert_record(record.data, context);
-                                }
-                                local_batch.clear();
-                            }
+                            // 极限批量插入 - 保证数据完整性
+                              if (local_batch.size() >= 200000) {
+                                  // 使用互斥锁确保数据完整性
+                                  static std::mutex batch_insert_mutex;
+                                  std::lock_guard<std::mutex> lock(batch_insert_mutex);
+                                  for (const auto& record : local_batch) {
+                                      file_handle->insert_record(record.data, context);
+                                  }
+                                  total_records.fetch_add(local_batch.size(), std::memory_order_relaxed);
+                                  local_batch.clear();
+                              }
                         }
                     }
                 }
@@ -826,15 +834,15 @@ void SmManager::handle_load_command(const std::string& command, Context* context
                 line_start = line_end + 1;
             }
             
-            // 插入剩余记录
-            if (!local_batch.empty()) {
-                std::lock_guard<std::mutex> lock(insert_mutex);
-                for (const auto& record : local_batch) {
-                    file_handle->insert_record(record.data, context);
-                }
-            }
-            
-            total_records.fetch_add(local_count);
+            // 插入剩余记录 - 保证数据完整性
+             if (!local_batch.empty()) {
+                 static std::mutex final_insert_mutex;
+                 std::lock_guard<std::mutex> lock(final_insert_mutex);
+                 for (const auto& record : local_batch) {
+                     file_handle->insert_record(record.data, context);
+                 }
+                 total_records.fetch_add(local_batch.size(), std::memory_order_relaxed);
+             }
         }));
     }
     

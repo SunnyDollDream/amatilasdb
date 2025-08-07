@@ -21,6 +21,8 @@ See the Mulan PSL v2 for more details. */
 #include <charconv>
 #include <sys/mman.h>
 #include <string_view>
+#include <atomic>
+#include <immintrin.h>  // SIMD指令支持
 #include "common/context.h"
 
 class Context;
