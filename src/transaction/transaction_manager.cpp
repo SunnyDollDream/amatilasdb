@@ -52,6 +52,9 @@ Transaction *TransactionManager::begin(Transaction *txn,
     // MVCC: 将事务添加到水印管理中
     watermark_.AddTxn(txn->get_start_ts());
     
+    // MVCC: 将事务添加到活跃事务集合中
+    MVCCManager::get_instance().add_active_txn(txn->get_transaction_id());
+    
     // 将事务加入到全局事务表中
     std::unique_lock<std::mutex> lock(latch_);
     txn_map[txn->get_transaction_id()] = txn;
@@ -102,6 +105,12 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     // 从运行事务集合中移除（在设置提交时间戳之后）
     running_txns_.erase(txn->get_transaction_id());
     lock.unlock();
+    
+    // MVCC: 分配提交时间戳并更新版本链
+    MVCCManager::get_instance().assign_commit_timestamp(txn->get_transaction_id(), txn->get_commit_ts());
+    
+    // MVCC: 从活跃事务集合中移除（必须在assign_commit_timestamp之后）
+    MVCCManager::get_instance().remove_active_txn(txn->get_transaction_id());
 
     // 2 释放锁
     auto lock_set = txn->get_lock_set();
@@ -288,6 +297,12 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
 
     // 5 更新事务状态
     txn->set_state(TransactionState::ABORTED);
+    
+    // MVCC: 回滚事务的所有版本
+    MVCCManager::get_instance().rollback_transaction(txn->get_transaction_id());
+    
+    // MVCC: 从活跃事务集合中移除
+    MVCCManager::get_instance().remove_active_txn(txn->get_transaction_id());
     
     // MVCC: 从水印管理中移除事务
     watermark_.RemoveTxn(txn->get_start_ts());

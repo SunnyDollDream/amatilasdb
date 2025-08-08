@@ -116,11 +116,15 @@ public:
         scan_ = std::make_unique<RmScan>(fh_);
         while (!scan_->is_end())
         {
-            auto rec = fh_->get_record(scan_->rid(), context_, tab_name_);
-            if (check_cons(fed_conds_, rec.get(), cols_))
-            {
-                rid_ = scan_->rid();
-                break;
+            try {
+                auto rec = fh_->get_record(scan_->rid(), context_, tab_name_);
+                if (check_cons(fed_conds_, rec.get(), cols_))
+                {
+                    rid_ = scan_->rid();
+                    break;
+                }
+            } catch (const RecordNotFoundError&) {
+                // MVCC: 记录在当前事务快照中不可见，跳过
             }
             scan_->next();
         }
@@ -131,11 +135,15 @@ public:
         scan_->next();
         while (!scan_->is_end())
         {
-            auto rec = fh_->get_record(scan_->rid(), context_, tab_name_);
-            if (check_cons(fed_conds_, rec.get(), cols_))
-            {
-                rid_ = scan_->rid();
-                break;
+            try {
+                auto rec = fh_->get_record(scan_->rid(), context_, tab_name_);
+                if (check_cons(fed_conds_, rec.get(), cols_))
+                {
+                    rid_ = scan_->rid();
+                    break;
+                }
+            } catch (const RecordNotFoundError&) {
+                // MVCC: 记录在当前事务快照中不可见，跳过
             }
             scan_->next();
         }
