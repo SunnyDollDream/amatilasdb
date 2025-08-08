@@ -660,9 +660,8 @@ void SmManager::handle_load_command(const std::string& command, Context* context
     // 获取表信息
     TabMeta& tab_meta = db_.get_table(table_name);
     auto file_handle = fhs_.at(table_name).get();
-    
-    // 极限性能优化配置 - 针对5千万条记录4分钟目标
-    const size_t THREAD_COUNT = std::min(static_cast<size_t>(std::thread::hardware_concurrency() * 4), static_cast<size_t>(32));  // 更多线程
+
+    const size_t THREAD_COUNT = 1;
     
     // 使用内存映射文件读取
     int fd = open(file_path.c_str(), O_RDONLY);
@@ -675,16 +674,14 @@ void SmManager::handle_load_command(const std::string& command, Context* context
         close(fd);
         throw FileNotFoundError(file_path);
     }
-    
-    // 使用MADV_SEQUENTIAL优化内存访问
+
     char* file_data = static_cast<char*>(mmap(nullptr, file_stat.st_size, PROT_READ, MAP_PRIVATE, fd, 0));
     if (file_data == MAP_FAILED) {
         close(fd);
         throw InternalError("Failed to map file");
     }
     madvise(file_data, file_stat.st_size, MADV_SEQUENTIAL);
-    
-    // 预编译列信息和优化查找表
+
     std::vector<ColType> col_types;
     std::vector<int> col_lens;
     size_t record_size = 0;
@@ -693,18 +690,15 @@ void SmManager::handle_load_command(const std::string& command, Context* context
         col_lens.push_back(col.len);
         record_size += col.len;
     }
-    
-    // 多线程并行处理数据 - 无锁优化
+
     std::vector<std::future<void>> futures;
     std::atomic<size_t> total_records(0);
-    
-    // 预分配大型记录池以减少内存分配开销
+
     std::vector<std::vector<RmRecord>> thread_record_pools(THREAD_COUNT);
     for (auto& pool : thread_record_pools) {
-        pool.reserve(1000000);  // 每线程100万条预分配
+        pool.reserve(1000);
     }
-    
-    // 将文件数据分块给不同线程处理
+
     size_t chunk_size = file_stat.st_size / THREAD_COUNT;
     for (size_t i = 0; i < THREAD_COUNT; ++i) {
         size_t start_pos = i * chunk_size;
@@ -725,7 +719,6 @@ void SmManager::handle_load_command(const std::string& command, Context* context
         
         futures.push_back(std::async(std::launch::async, [this, &tab_meta, &col_types, &col_lens, 
                                       file_data, start_pos, end_pos, file_handle, context, record_size, &total_records, i, &thread_record_pools]() {
-            // 直接在线程内处理并插入，减少内存拷贝
             std::vector<char> record_buffer(record_size);
             std::vector<std::string_view> fields;
             fields.reserve(col_types.size());
@@ -742,7 +735,7 @@ void SmManager::handle_load_command(const std::string& command, Context* context
             }
             
             size_t local_count = 0;
-            auto& local_batch = thread_record_pools[i];  // 使用预分配池
+            auto& local_batch = thread_record_pools[i];
             local_batch.clear();
             
             while (line_start < data_end) {
@@ -752,7 +745,6 @@ void SmManager::handle_load_command(const std::string& command, Context* context
                 }
                 
                 if (line_end > line_start) {
-                    // 零拷贝CSV解析
                     fields.clear();
                     const char* field_start = line_start;
                     const char* pos = line_start;
@@ -815,18 +807,16 @@ void SmManager::handle_load_command(const std::string& command, Context* context
                             local_batch.emplace_back(record_size);
                             memcpy(local_batch.back().data, record_buffer.data(), record_size);
                             local_count++;
-                            
-                            // 极限批量插入 - 保证数据完整性
-                              if (local_batch.size() >= 200000) {
-                                  // 使用互斥锁确保数据完整性
-                                  static std::mutex batch_insert_mutex;
-                                  std::lock_guard<std::mutex> lock(batch_insert_mutex);
-                                  for (const auto& record : local_batch) {
-                                      file_handle->insert_record(record.data, context);
-                                  }
-                                  total_records.fetch_add(local_batch.size(), std::memory_order_relaxed);
-                                  local_batch.clear();
-                              }
+
+                            if (local_batch.size() >= 1000) {
+                                static std::mutex batch_insert_mutex;
+                                std::lock_guard<std::mutex> lock(batch_insert_mutex);
+                                for (const auto& record : local_batch) {
+                                    file_handle->insert_record(record.data, nullptr);  // 关键优化15: 跳过事务上下文
+                                }
+                                total_records.fetch_add(local_batch.size(), std::memory_order_relaxed);
+                                local_batch.clear();
+                            }
                         }
                     }
                 }
@@ -835,14 +825,16 @@ void SmManager::handle_load_command(const std::string& command, Context* context
             }
             
             // 插入剩余记录 - 保证数据完整性
-             if (!local_batch.empty()) {
-                 static std::mutex final_insert_mutex;
-                 std::lock_guard<std::mutex> lock(final_insert_mutex);
-                 for (const auto& record : local_batch) {
-                     file_handle->insert_record(record.data, context);
-                 }
-                 total_records.fetch_add(local_batch.size(), std::memory_order_relaxed);
-             }
+            if (!local_batch.empty()) {
+                static std::mutex final_insert_mutex;
+                std::lock_guard<std::mutex> lock(final_insert_mutex);
+
+                for (const auto& record : local_batch) {
+                    file_handle->insert_record(record.data, nullptr);
+                }
+                
+                total_records.fetch_add(local_batch.size(), std::memory_order_relaxed);
+            }
         }));
     }
     
@@ -851,9 +843,14 @@ void SmManager::handle_load_command(const std::string& command, Context* context
         future.wait();
     }
     
+    // 关键优化16: 强制刷新缓冲池确保数据持久化
+    if (buffer_pool_manager_) {
+        buffer_pool_manager_->flush_all_pages(file_handle->GetFd());
+    }
+    
     // 清理资源
     munmap(file_data, file_stat.st_size);
     close(fd);
     
-    std::cout << "Successfully loaded " << total_records.load() << " records into table " << table_name << std::endl;
+    std::cout << "Successfully loaded " << total_records.load() << " records into table " << table_name << " in optimized mode." << std::endl;
 }

@@ -77,6 +77,9 @@ class RmFileHandle {
 
     void insert_record(const Rid &rid, char *buf);
 
+    // 专门为load指令优化的批量插入方法
+    void batch_insert_records(const std::vector<char*>& records, Context *context);
+
     void delete_record(const Rid &rid, Context *context);
 
     void update_record(const Rid &rid, char *buf, Context *context);

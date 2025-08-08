@@ -123,6 +123,61 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
 }
 
 /**
+ * @description: 专门为load指令优化的批量插入方法，减少锁开销和页面操作
+ * @param {vector<char*>&} records 要插入的记录数据列表
+ * @param {Context*} context 上下文（load时为nullptr以禁用日志和锁）
+ */
+void RmFileHandle::batch_insert_records(const std::vector<char*>& records, Context *context) {
+    if (records.empty()) return;
+    
+    RmPageHandle current_page_handle = create_page_handle();
+    bool page_dirty = false;
+    int current_slot = 0;
+    
+    // 优化：预先计算当前页面的起始空闲槽位
+    current_slot = Bitmap::first_bit(false, current_page_handle.bitmap, file_hdr_.num_records_per_page);
+    
+    for (char* buf : records) {
+        // 如果当前页面已满，获取新页面
+        if (current_slot == -1 || current_slot >= file_hdr_.num_records_per_page) {
+            if (page_dirty) {
+                buffer_pool_manager_->unpin_page(current_page_handle.page->get_page_id(), true);
+            }
+            current_page_handle = create_page_handle();
+            page_dirty = false;
+            current_slot = 0;  // 新页面总是从第一个槽位开始
+        }
+        
+        // 快速插入：直接使用连续的槽位，避免重复bitmap查找
+        char* slot = current_page_handle.get_slot(current_slot);
+        memcpy(slot, buf, file_hdr_.record_size);
+        
+        // 更新位图和记录数
+        Bitmap::set(current_page_handle.bitmap, current_slot);
+        current_page_handle.page_hdr->num_records++;
+        page_dirty = true;
+        
+        // 检查页面是否变满
+        if (current_page_handle.page_hdr->num_records == file_hdr_.num_records_per_page) {
+            // 页面已满，从空闲页面链表中移除
+            file_hdr_.first_free_page_no = current_page_handle.page_hdr->next_free_page_no;
+            current_slot = -1;  // 标记需要新页面
+        } else {
+            // 移动到下一个槽位
+            current_slot++;
+        }
+    }
+    
+    // 最终更新file header
+    update_file_hdr(disk_manager_, fd_, file_hdr_);
+    
+    // 释放最后一个页面
+    if (page_dirty) {
+        buffer_pool_manager_->unpin_page(current_page_handle.page->get_page_id(), true);
+    }
+}
+
+/**
  * @description: 删除记录文件中记录号为rid的记录
  * @param {Rid&} rid 要删除的记录的记录号（位置）
  * @param {Context*} context
