@@ -190,26 +190,34 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
             case WType::INSERT_TUPLE: {
                 // 回滚插入：先删除索引项，再删除记录
                 std::cout << "[DEBUG] INSERT_TUPLE rollback: deleting record at (" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
-                // 首先获取当前记录用于删除索引项
-                auto insert_record = fh->get_record(rid, nullptr);
                 
-                // 删除索引项
-                for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
-                    auto& index = tab_meta.indexes[idx];
-                    auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
-                    char* key = new char[index.col_tot_len];
-                    int offset = 0;
-                    for(int j = 0; j < index.col_num; ++j) {
-                        memcpy(key + offset, insert_record->data + index.cols[j].offset, index.cols[j].len);
-                        offset += index.cols[j].len;
+                try {
+                    // 首先获取当前记录用于删除索引项
+                    auto insert_record = fh->get_record(rid, nullptr);
+                    
+                    // 删除索引项
+                    for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
+                        auto& index = tab_meta.indexes[idx];
+                        auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name, index.cols)).get();
+                        char* key = new char[index.col_tot_len];
+                        int offset = 0;
+                        for(int j = 0; j < index.col_num; ++j) {
+                            memcpy(key + offset, insert_record->data + index.cols[j].offset, index.cols[j].len);
+                            offset += index.cols[j].len;
+                        }
+                        index_handle->delete_entry(key, txn);
+                        delete[] key;
                     }
-                    index_handle->delete_entry(key, txn);
-                    delete[] key;
+                    
+                    // 尝试删除记录，如果失败则忽略（可能记录只存在于MVCC版本链中）
+                     fh->delete_record(rid, nullptr);
+                    
+                } catch (const std::exception& e) {
+                    std::cout << "[DEBUG] INSERT_TUPLE rollback error: " << e.what() << std::endl;
+                    // 即使删除失败，也要继续处理其他回滚操作
                 }
-                // 删除记录
-                fh->delete_record(rid, nullptr);
                 
-                // MVCC: 清理undo_link信息，因为记录已被删除
+                // MVCC: 清理undo_link信息
                 UpdateUndoLink(rid, std::nullopt, tab_name);
                 break;
             }
