@@ -111,8 +111,24 @@ public:
               ix_compare(leaf_node->get_key(idx), key,
                          leaf_node->file_hdr->col_types_,
                          leaf_node->file_hdr->col_lens_) != 0)) {
-          delete[] key;
-          throw RMDBError("insert key not unique! --InsertExecutor::Next()");
+          // 找到了相同的键，但需要检查对应记录的MVCC可见性
+          Rid found_rid = *leaf_node->get_rid(idx);
+          std::cout << "[DEBUG] Found duplicate key in index, checking MVCC visibility for rid(" 
+                    << found_rid.page_no << "," << found_rid.slot_no << ")" << std::endl;
+          
+          try {
+            // 尝试获取记录，如果记录对当前事务不可见，get_record会抛出异常或返回空
+            auto existing_record = fh_->get_record(found_rid, context_, tab_name_);
+            if (existing_record != nullptr) {
+              // 记录可见，确实存在重复键
+              std::cout << "[DEBUG] Record is visible, key conflict detected" << std::endl;
+              delete[] key;
+              throw RMDBError("insert key not unique! --InsertExecutor::Next()");
+            }
+          } catch (const RecordNotFoundError&) {
+            // 记录不可见或已被删除，不算重复键
+            std::cout << "[DEBUG] Record not visible, no key conflict" << std::endl;
+          }
         }
 
         delete[] key;
