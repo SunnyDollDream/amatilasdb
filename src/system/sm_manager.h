@@ -17,6 +17,7 @@ See the Mulan PSL v2 for more details. */
 #include "common/context.h"
 
 class Context;
+class RmManager;
 
 struct ColDef {
     std::string name;  // Column name

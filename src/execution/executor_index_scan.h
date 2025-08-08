@@ -144,7 +144,24 @@ class IndexScanExecutor : public AbstractExecutor {
         while(!scan_->is_end()){
             rid_ = scan_->rid();
             auto record = fh_->get_record(rid_,context_);
-            if(check_cons(conds_,record.get(),cols_)){
+            
+            // MVCC: 检查记录可见性
+            bool visible = true;
+            if (context_->txn_ != nullptr && context_->txn_mgr_ != nullptr) {
+                TupleMeta current_meta = context_->txn_mgr_->GetTupleMeta(tab_name_, rid_);
+                
+                if (!context_->txn_mgr_->IsVisible(context_->txn_, current_meta, rid_, tab_name_)) {
+                    // 尝试重构可见版本
+                    auto reconstructed = context_->txn_mgr_->ReconstructTuple(context_->txn_, rid_, tab_name_);
+                    if (reconstructed.has_value()) {
+                        record = std::make_unique<RmRecord>(std::move(reconstructed.value()));
+                    } else {
+                        visible = false;
+                    }
+                }
+            }
+            
+            if(visible && check_cons(conds_,record.get(),cols_)){
                 context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
                 break;
             }
@@ -157,7 +174,24 @@ class IndexScanExecutor : public AbstractExecutor {
         while(!scan_->is_end()){
             rid_ = scan_->rid();
             auto record = fh_->get_record(rid_,context_);
-            if(check_cons(conds_,record.get(),cols_)){
+            
+            // MVCC: 检查记录可见性
+            bool visible = true;
+            if (context_->txn_ != nullptr && context_->txn_mgr_ != nullptr) {
+                TupleMeta current_meta = context_->txn_mgr_->GetTupleMeta(tab_name_, rid_);
+                
+                if (!context_->txn_mgr_->IsVisible(context_->txn_, current_meta, rid_, tab_name_)) {
+                    // 尝试重构可见版本
+                    auto reconstructed = context_->txn_mgr_->ReconstructTuple(context_->txn_, rid_, tab_name_);
+                    if (reconstructed.has_value()) {
+                        record = std::make_unique<RmRecord>(std::move(reconstructed.value()));
+                    } else {
+                        visible = false;
+                    }
+                }
+            }
+            
+            if(visible && check_cons(conds_,record.get(),cols_)){
                 context_->lock_mgr_->lock_shared_on_record(context_->txn_, rid_, fh_->GetFd());
                 break;
             }
@@ -166,7 +200,34 @@ class IndexScanExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        return scan_->is_end()? nullptr:fh_->get_record(rid(),context_);
+        if (scan_->is_end()) {
+            return nullptr;
+        }
+        
+        // MVCC: 获取记录并检查可见性
+        auto record = fh_->get_record(rid(), context_);
+        
+        // 如果有事务管理器，进行MVCC可见性检查
+        if (context_->txn_ != nullptr && context_->txn_mgr_ != nullptr) {
+            // 创建当前记录的TupleMeta（假设当前记录是最新版本）
+            TupleMeta current_meta;
+            current_meta.ts_ = 0; // 当前记录的时间戳需要从版本信息中获取
+            current_meta.is_deleted_ = false; // 当前记录未被删除
+            
+            // 检查当前版本是否可见
+            if (!context_->txn_mgr_->IsVisible(context_->txn_, current_meta, rid(), tab_name_)) {
+                // 当前版本不可见，尝试从版本链中重构可见版本
+                auto reconstructed = context_->txn_mgr_->ReconstructTuple(context_->txn_, rid(), tab_name_);
+                if (reconstructed.has_value()) {
+                    return std::make_unique<RmRecord>(std::move(reconstructed.value()));
+                } else {
+                    // 没有找到可见版本，返回空指针
+                    return nullptr;
+                }
+            }
+        }
+        
+        return record;
     }
 
     Rid &rid() override { return rid_; }

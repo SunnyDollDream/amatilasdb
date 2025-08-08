@@ -51,7 +51,8 @@ struct RmRecord {
     char* data;  // 记录的数据
     int size;    // 记录的大小
     bool allocated_ = false;    // 是否已经为数据分配空间
-
+    
+public:
     RmRecord() : data(nullptr), size(0), allocated_(false) {}
 
     RmRecord(const RmRecord& other) {
@@ -142,4 +143,6 @@ struct RmRecord {
         allocated_ = false;
         data = nullptr;
     }
+    
+
 };

@@ -174,6 +174,11 @@ public:
    */
   std::optional<RmRecord> ReconstructTuple(Transaction* txn, Rid rid, const std::string& table_name);
 
+  // MVCC元数据管理方法
+  void SetTupleMeta(const std::string& table_name, const Rid& rid, const TupleMeta& meta);
+  TupleMeta GetTupleMeta(const std::string& table_name, const Rid& rid);
+  bool HasTupleMeta(const std::string& table_name, const Rid& rid);
+
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
     std::optional<VersionUndoLink> version_link_;
@@ -184,6 +189,12 @@ public:
   /** 存储表堆中每个元组的先前版本。键为(table_name, Rid) */
   std::unordered_map<std::pair<std::string, Rid>, PageVersionInfo>
       page_version_info_;
+
+  /** 保护MVCC元数据 */
+  std::shared_mutex tuple_meta_mutex_;
+  /** 存储每个元组的MVCC元数据。键为(table_name, Rid) */
+  std::unordered_map<std::pair<std::string, Rid>, TupleMeta>
+      tuple_meta_;
 
 private:
   ConcurrencyMode

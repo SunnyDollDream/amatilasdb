@@ -723,7 +723,7 @@ void RecoveryManager::redo_from_lsn(lsn_t start_lsn) {
 void RecoveryManager::redo_indexes() {
   // 使用智能指针管理Context对象，避免内存泄漏
   std::unique_ptr<Context> context(
-      new Context(nullptr, nullptr, &transaction_));
+      new Context(nullptr, nullptr, nullptr, &transaction_, nullptr, nullptr));
 
   try {
     for (auto &[table_name, _] : sm_manager_->fhs_) {
@@ -854,7 +854,7 @@ void RecoveryManager::undo_drop_index(DropIndexLogRecord *log_record) {
     const_cast<TabMeta &>(table_meta).indexes.emplace_back(index_meta);
 
     std::unique_ptr<Context> context(
-        new Context(nullptr, nullptr, &transaction_));
+        new Context(nullptr, nullptr, nullptr, &transaction_, nullptr, nullptr));
     std::string index_name = sm_manager_->get_ix_manager()->get_index_name(
         log_record->table_name_, log_record->col_names_);
     sm_manager_->redo_index(log_record->table_name_, table_meta,

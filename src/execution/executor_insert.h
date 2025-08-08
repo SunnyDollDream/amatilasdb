@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 #include "recovery/log_manager.h"
+#include "common/config.h"
 #include <iostream>
 
 class InsertExecutor : public AbstractExecutor {
@@ -124,6 +125,37 @@ class InsertExecutor : public AbstractExecutor {
             if (!lock_acquired) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
+        }
+        
+        // MVCC: 为新插入的记录设置版本信息（在获取锁之后执行）
+        if (context_->txn_ != nullptr && context_->txn_mgr_ != nullptr) {
+            std::cout << "[DEBUG] InsertExecutor::Next() - Setting MVCC info for new record" << std::endl;
+            std::cout << "[DEBUG] InsertExecutor::Next() - Current transaction ID: " << context_->txn_->get_transaction_id() 
+                      << ", start_ts: " << context_->txn_->get_start_ts() << std::endl;
+            std::cout << "[DEBUG] InsertExecutor::Next() - Record inserted at rid: (" << rid_.page_no << ", " << rid_.slot_no << ")" << std::endl;
+            
+            // 创建版本链接，新插入的记录没有前一个版本
+            VersionUndoLink version_link;
+            version_link.prev_.prev_txn_ = INVALID_TXN_ID; // 新记录没有前一个版本
+            version_link.prev_.prev_log_idx_ = 0;
+            
+            std::cout << "[DEBUG] InsertExecutor::Next() - Creating version link with prev_txn: " << version_link.prev_.prev_txn_ 
+                      << ", prev_log_idx: " << version_link.prev_.prev_log_idx_ << std::endl;
+            
+            context_->txn_mgr_->UpdateVersionLink(rid_, version_link, tab_name_);
+            std::cout << "[DEBUG] InsertExecutor::Next() - Version link updated successfully" << std::endl;
+            
+            // 设置记录的元数据信息（时间戳为当前事务的开始时间戳）
+            TupleMeta tuple_meta;
+            tuple_meta.ts_ = context_->txn_->get_start_ts();
+            tuple_meta.is_deleted_ = false;
+            
+            std::cout << "[DEBUG] InsertExecutor::Next() - Set MVCC tuple meta: ts=" << tuple_meta.ts_ 
+                      << ", is_deleted=" << tuple_meta.is_deleted_ << std::endl;
+            
+            // 将tuple_meta存储到TransactionManager中
+            context_->txn_mgr_->SetTupleMeta(tab_name_, rid_, tuple_meta);
+            std::cout << "[DEBUG] InsertExecutor::Next() - MVCC version info setup completed" << std::endl;
         }
 
         // 记录INSERT操作到事务的write_set中以支持回滚

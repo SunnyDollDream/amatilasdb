@@ -354,6 +354,27 @@ std::optional<UndoLink> TransactionManager::GetUndoLink(Rid rid, const std::stri
     return std::nullopt;
 }
 
+// MVCC元数据管理方法实现
+void TransactionManager::SetTupleMeta(const std::string& table_name, const Rid& rid, const TupleMeta& meta) {
+    std::unique_lock<std::shared_mutex> lock(tuple_meta_mutex_);
+    tuple_meta_[{table_name, rid}] = meta;
+}
+
+TupleMeta TransactionManager::GetTupleMeta(const std::string& table_name, const Rid& rid) {
+    std::shared_lock<std::shared_mutex> lock(tuple_meta_mutex_);
+    auto it = tuple_meta_.find({table_name, rid});
+    if (it != tuple_meta_.end()) {
+        return it->second;
+    }
+    // 如果没有找到，返回默认的TupleMeta（时间戳为0，未删除）
+    return TupleMeta{0, false};
+}
+
+bool TransactionManager::HasTupleMeta(const std::string& table_name, const Rid& rid) {
+    std::shared_lock<std::shared_mutex> lock(tuple_meta_mutex_);
+    return tuple_meta_.find({table_name, rid}) != tuple_meta_.end();
+}
+
 /**
  * @description: 获取元组的版本链接
  * @param {Rid} rid 记录ID
@@ -429,4 +450,97 @@ void TransactionManager::GarbageCollection() {
             ++it;
         }
     }
+}
+
+/**
+ * @description: 判断给定的记录版本对于指定事务是否可见
+ * @param {Transaction*} txn 查询事务
+ * @param {TupleMeta} tuple_meta 记录的元数据
+ * @param {Rid} rid 记录的RID
+ * @param {std::string} table_name 表名
+ * @return {bool} 如果版本可见返回true，否则返回false
+ */
+bool TransactionManager::IsVisible(Transaction* txn, const TupleMeta& tuple_meta, Rid rid, const std::string& table_name) {
+    // MVCC可见性规则：
+    // 1. 版本的时间戳必须小于等于事务的读时间戳（start_ts）
+    // 2. 如果记录被标记为删除，则对当前事务不可见
+    // 3. 需要检查创建该版本的事务是否已经提交
+    
+    timestamp_t read_ts = txn->get_start_ts();
+    
+    // 规则1: 版本时间戳检查
+    if (tuple_meta.ts_ > read_ts) {
+        return false;
+    }
+    
+    // 规则2: 删除标记检查
+    if (tuple_meta.is_deleted_) {
+        return false;
+    }
+    
+    // 规则3: 检查创建该版本的事务状态
+    // 如果版本时间戳等于当前事务的开始时间戳，说明是当前事务创建的，可见
+    if (tuple_meta.ts_ == read_ts) {
+        return true;
+    }
+    
+    // 对于其他事务创建的版本，需要检查该事务是否已经提交
+    // 这里简化处理：如果版本时间戳小于当前事务的开始时间戳，
+    // 且版本时间戳小于等于最后提交时间戳，则认为该版本可见
+    if (tuple_meta.ts_ <= last_commit_ts_.load()) {
+        return true;
+    }
+    
+    // 其他情况下，版本不可见
+    return false;
+}
+
+/**
+ * @description: 从版本链中重构对指定事务可见的记录版本
+ * @param {Transaction*} txn 查询事务
+ * @param {Rid} rid 记录的RID
+ * @param {std::string} table_name 表名
+ * @return {std::optional<RmRecord>} 如果找到可见版本返回重构的记录，否则返回nullopt
+ */
+std::optional<RmRecord> TransactionManager::ReconstructTuple(Transaction* txn, Rid rid, const std::string& table_name) {
+    // 获取版本链的起始链接
+    auto version_link = GetVersionLink(rid, table_name);
+    if (!version_link.has_value()) {
+        return std::nullopt;
+    }
+    
+    // 遍历版本链，查找第一个可见的版本
+    UndoLink current_link = version_link->prev_;
+    while (current_link.IsValid()) {
+        auto undo_log_opt = GetUndoLogOptional(current_link);
+        if (!undo_log_opt.has_value()) {
+            break;
+        }
+        
+        UndoLog undo_log = undo_log_opt.value();
+        
+        // 检查这个版本是否对当前事务可见
+        TupleMeta meta;
+        meta.ts_ = undo_log.ts_;
+        meta.is_deleted_ = undo_log.is_deleted_;
+        
+        if (IsVisible(txn, meta, rid, table_name)) {
+            // 重构记录数据
+            if (undo_log.tuple_test_ != nullptr) {
+                // 使用RmRecord指针重构
+                RmRecord reconstructed_record(undo_log.tuple_test_->size, undo_log.tuple_test_->data);
+                return reconstructed_record;
+            } else if (!undo_log.tuple_.empty()) {
+                // 使用Value向量重构（需要根据具体实现调整）
+                // 这里需要根据表结构将Value向量转换为RmRecord
+                throw std::runtime_error("Value vector reconstruction not implemented yet. Please use tuple_test_ field for now.");
+            }
+        }
+        
+        // 继续查找前一个版本
+        current_link = undo_log.prev_version_;
+    }
+    
+    // 没有找到可见版本
+    return std::nullopt;
 }

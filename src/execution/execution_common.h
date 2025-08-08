@@ -17,6 +17,7 @@ See the Mulan PSL v2 for more details. */
 #include "transaction/transaction.h"
 #include "transaction/transaction_manager.h"
 #include "common/common.h"
+#include "system/sm_meta.h"
 
 auto ReconstructTuple(const TabMeta *schema, const RmRecord &base_tuple, const TupleMeta &base_meta,
                       const std::vector<UndoLog> &undo_logs) -> std::optional<RmRecord>;
