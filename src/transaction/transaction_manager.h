@@ -22,9 +22,11 @@ See the Mulan PSL v2 for more details. */
 #include "common/exception.h"
 #include "concurrency/lock_manager.h"
 #include "recovery/log_manager.h"
-#include "system/sm_manager.h"
+#include "record/rm_defs.h"
 #include "transaction.h"
 #include "watermark.h"
+
+class SmManager;
 
 
 // 为std::pair<std::string, Rid>定义哈希函数
@@ -153,6 +155,25 @@ public:
   /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
   void GarbageCollection();
 
+  /**
+   * @description: 判断指定记录对给定事务是否可见
+   * @param {Transaction*} txn 查询事务
+   * @param {TupleMeta} tuple_meta 记录的元数据
+   * @param {Rid} rid 记录的RID
+   * @param {std::string} table_name 表名
+   * @return {bool} 如果记录可见返回true，否则返回false
+   */
+  bool IsVisible(Transaction* txn, const TupleMeta& tuple_meta, Rid rid, const std::string& table_name);
+
+  /**
+   * @description: 从版本链中重构对指定事务可见的记录版本
+   * @param {Transaction*} txn 查询事务
+   * @param {Rid} rid 记录的RID
+   * @param {std::string} table_name 表名
+   * @return {std::optional<RmRecord>} 如果找到可见版本返回重构的记录，否则返回nullopt
+   */
+  std::optional<RmRecord> ReconstructTuple(Transaction* txn, Rid rid, const std::string& table_name);
+
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
     std::optional<VersionUndoLink> version_link_;
@@ -178,3 +199,4 @@ private:
   std::unordered_set<txn_id_t>
       running_txns_; // 存储所有正在运行的事务ID，仅用于MVCC
 };
+
