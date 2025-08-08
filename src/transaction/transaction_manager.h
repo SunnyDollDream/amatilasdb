@@ -162,6 +162,9 @@ public:
                                              Transaction* txn, 
                                              const std::string& table_name);
 
+  /** @brief 获取下一个时间戳 */
+  timestamp_t GetNextTimestamp() { return next_timestamp_++; }
+
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
     std::optional<VersionUndoLink> version_link_;

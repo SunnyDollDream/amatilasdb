@@ -92,9 +92,16 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
         txn->set_prev_lsn(lsn);
     }
 
-    // 1 MVCC: 设置提交时间戳
+    // 1 MVCC: 先设置提交时间戳，再从运行事务集合中移除
+    std::unique_lock<std::mutex> lock(latch_);
+    
+    // 设置提交时间戳
     txn->set_commit_ts(next_timestamp_);
     next_timestamp_++;
+    
+    // 从运行事务集合中移除（在设置提交时间戳之后）
+    running_txns_.erase(txn->get_transaction_id());
+    lock.unlock();
 
     // 2 释放锁
     auto lock_set = txn->get_lock_set();
@@ -126,11 +133,6 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     // MVCC: 从水印管理中移除事务并更新提交时间戳
     watermark_.RemoveTxn(txn->get_start_ts());
     watermark_.UpdateCommitTs(txn->get_commit_ts());
-    
-    // 从运行事务集合中移除
-    std::unique_lock<std::mutex> lock(latch_);
-    running_txns_.erase(txn->get_transaction_id());
-    lock.unlock();
     
     // 定期进行垃圾回收
     if (next_timestamp_ % 100 == 0) {
@@ -197,6 +199,9 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 }
                 // 删除记录
                 fh->delete_record(rid, nullptr);
+                
+                // MVCC: 清理undo_link信息，因为记录已被删除
+                UpdateUndoLink(rid, std::nullopt, tab_name);
                 break;
             }
             case WType::DELETE_TUPLE: {
@@ -435,14 +440,23 @@ bool TransactionManager::IsVisible(Transaction* txn, txn_id_t version_txn_id, ti
     }
     
     // 检查事务是否存在于txn_map中
-    bool txn_exists = (txn_map.find(version_txn_id) != txn_map.end());
-    lock.unlock();
-    
-    if (txn_exists) {
-        // 事务存在但不在running_txns_中，说明已经提交，检查时间戳
-        return version_ts < txn->get_start_ts();
+    auto txn_it = txn_map.find(version_txn_id);
+    if (txn_it != txn_map.end()) {
+        // 事务存在但不在running_txns_中，说明已经提交，检查提交时间戳
+        Transaction* version_txn = txn_it->second;
+        timestamp_t commit_ts = version_txn->get_commit_ts();
+        lock.unlock();
+        
+        // 如果提交时间戳无效，说明事务还未提交，不可见
+        if (commit_ts == INVALID_TS) {
+            return false;
+        }
+        
+        // 检查提交时间戳是否在当前事务开始之前
+        return commit_ts < txn->get_start_ts();
     } else {
         // 事务不存在，说明已经中止，不可见
+        lock.unlock();
         return false;
     }
 }

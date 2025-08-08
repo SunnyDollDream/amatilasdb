@@ -163,7 +163,7 @@ public:
         UndoLog undo_log;
         undo_log.is_deleted_ = false;
         undo_log.tuple_test_ = new RmRecord(rec);
-        undo_log.ts_ = context_->txn_->get_start_ts();
+        undo_log.ts_ = context_->txn_mgr_->GetNextTimestamp(); // 使用当前时间戳
         undo_log.prev_version_ = UndoLink{}; // 新记录没有前一个版本
         
         // 将undo日志添加到事务中

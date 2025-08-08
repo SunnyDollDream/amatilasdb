@@ -62,8 +62,11 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
                     return context->txn_mgr_->ReconstructTuple(record.get(), undo_log.prev_version_, context->txn_, table_name);
                 }
             }
+        } else {
+            // 如果没有undo_link，这可能是一个在MVCC系统启用前插入的记录
+            // 这种记录对所有事务都应该可见，因为它们在任何事务开始前就存在
+            // 但为了安全起见，我们仍然返回记录
         }
-        // 如果没有undo_link，说明这个记录没有被修改过，对所有事务都可见
     }
     
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
