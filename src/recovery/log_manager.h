@@ -165,9 +165,7 @@ public:
     table_name_ = table_name;
     rid_ = rid;
     // 在构造函数体内进行深拷贝，确保数据安全
-    std::cout << "[DEBUG] InsertLogRecord constructor: copying RmRecord" << std::endl;
     insert_value_ = insert_value;  // 使用拷贝赋值运算符进行深拷贝
-    std::cout << "[DEBUG] InsertLogRecord constructor: RmRecord copied successfully" << std::endl;
 
     log_tot_len_ = LOG_HEADER_SIZE + sizeof(rid_) + sizeof(int) +
                    table_name_.size() + sizeof(int) + insert_value_.size;

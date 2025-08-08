@@ -505,12 +505,10 @@ setClauses:
 setClause:
         colName '=' value
     {
-        std::cerr << "DEBUG: Parsing simple SET clause: " << $1 << " = " << std::endl;
         $$ = std::make_shared<SetClause>($1, $3);
     }
     |   colName '=' colName '+' value
     {
-        std::cerr << "DEBUG: Parsing addition SET clause: " << $1 << " = " << $3 << " + " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
         if ($1 != $3) {
             yyerror(&@1, "Column name mismatch in SET clause");
@@ -520,7 +518,6 @@ setClause:
     }
     |   colName '=' colName '-' value
     {
-        std::cerr << "DEBUG: Parsing subtraction SET clause: " << $1 << " = " << $3 << " - " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
         if ($1 != $3) {
             yyerror(&@1, "Column name mismatch in SET clause");
@@ -530,7 +527,6 @@ setClause:
     }
     |   colName '=' colName '*' value
     {
-        std::cerr << "DEBUG: Parsing multiplication SET clause: " << $1 << " = " << $3 << " * " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
         if ($1 != $3) {
             yyerror(&@1, "Column name mismatch in SET clause");
@@ -540,7 +536,6 @@ setClause:
     }
     |   colName '=' colName '/' value
     {
-        std::cerr << "DEBUG: Parsing division SET clause: " << $1 << " = " << $3 << " / " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
         if ($1 != $3) {
             yyerror(&@1, "Column name mismatch in SET clause");
@@ -552,7 +547,6 @@ setClause:
     
     |   colName '=' value '+' colName
     {
-        std::cerr << "DEBUG: Parsing commutative addition SET clause: " << $1 << " = " << " + " << $5 << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
         if ($1 != $5) {
             yyerror(&@1, "Column name mismatch in SET clause");
@@ -562,7 +556,6 @@ setClause:
     }
     |   colName '=' value '*' colName
     {
-        std::cerr << "DEBUG: Parsing commutative multiplication SET clause: " << $1 << " = " << " * " << $5 << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
         if ($1 != $5) {
             yyerror(&@1, "Column name mismatch in SET clause");

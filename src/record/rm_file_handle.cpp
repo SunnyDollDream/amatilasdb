@@ -34,36 +34,36 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     
     // MVCC可见性判断
     if (context != nullptr && context->txn_ != nullptr && context->txn_mgr_ != nullptr && !table_name.empty()) {
-        // 获取版本链接信息
-        auto version_link = context->txn_mgr_->GetVersionLink(rid, table_name);
+        // 获取undo链接信息（当前记录的修改历史）
+        auto undo_link = context->txn_mgr_->GetUndoLink(rid, table_name);
         
-        if (version_link.has_value()) {
-            // 检查当前版本是否可见
-            bool is_visible = true;
+        if (undo_link.has_value() && undo_link->IsValid()) {
+            // undo_link指向的是当前记录的第一个undo日志
+            // undo_link->prev_txn_是创建这个undo日志的事务ID，也就是当前记录的修改者
+            auto modifier_txn_id = undo_link->prev_txn_;
             
-            // 如果有版本链接，需要检查可见性
-            if (version_link->prev_.IsValid()) {
-                auto undo_link = version_link->prev_;
+            // 如果是当前事务修改的，直接返回当前版本
+            if (modifier_txn_id == context->txn_->get_transaction_id()) {
+                buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                return record;
+            }
+            
+            // 获取undo日志来获取时间戳
+            auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(*undo_link);
+            if (undo_log_opt.has_value()) {
+                auto undo_log = undo_log_opt.value();
                 
-                // 获取修改该记录的事务ID
-                auto modifier_txn_id = undo_link.prev_txn_;
+                // 检查当前版本是否可见（其他事务的修改）
+                bool is_visible = context->txn_mgr_->IsVisible(context->txn_, modifier_txn_id, undo_log.ts_);
                 
-                // 获取undo日志来获取时间戳
-                auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(undo_link);
-                if (undo_log_opt.has_value()) {
-                    auto undo_log = undo_log_opt.value();
-                    
-                    // 检查可见性
-                    is_visible = context->txn_mgr_->IsVisible(context->txn_, modifier_txn_id, undo_log.ts_);
-                    
-                    // 如果当前版本不可见，需要重构元组
-                    if (!is_visible) {
-                        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-                        return context->txn_mgr_->ReconstructTuple(record.get(), undo_link, context->txn_, table_name);
-                    }
+                // 如果当前版本不可见，需要重构元组
+                if (!is_visible) {
+                    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+                    return context->txn_mgr_->ReconstructTuple(record.get(), undo_log.prev_version_, context->txn_, table_name);
                 }
             }
         }
+        // 如果没有undo_link，说明这个记录没有被修改过，对所有事务都可见
     }
     
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);

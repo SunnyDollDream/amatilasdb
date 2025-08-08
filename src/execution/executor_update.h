@@ -137,16 +137,31 @@ public:
                 WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
                 context_->txn_->append_write_record(write_record);
 
+                // MVCC: 创建undo日志并更新undo链接
+                if (context_->txn_mgr_ != nullptr) {
+                    // 获取当前的undo链接
+                    auto current_undo_link = context_->txn_mgr_->GetUndoLink(rid, tab_name_);
+                    
+                    // 创建undo日志
+                    UndoLog undo_log;
+                    undo_log.is_deleted_ = false;
+                    undo_log.tuple_test_ = new RmRecord(*original_rec);
+                    undo_log.ts_ = context_->txn_->get_start_ts();
+                    undo_log.prev_version_ = current_undo_link.value_or(UndoLink{});
+                    
+                    // 将undo日志添加到事务中
+                    auto new_undo_link = context_->txn_->AppendUndoLog(undo_log);
+                    
+                    // 更新undo链接
+                    context_->txn_mgr_->UpdateUndoLink(rid, new_undo_link, tab_name_);
+                }
+
                 // 记录UPDATE日志
                 if (context_->log_mgr_ != nullptr) {
-                    printf("[DEBUG] Creating UPDATE log for table: %s\n", tab_name_.c_str());
                     RmRecord new_record(rec->size, rec->data);
                     UpdateLogRecord update_log(context_->txn_->get_transaction_id(), *original_rec, new_record, rid, tab_name_, context_->txn_->get_prev_lsn());
-                    printf("[DEBUG] Created UpdateLogRecord\n");
                     lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
-                    printf("[DEBUG] Added UPDATE log to buffer, LSN: %d\n", lsn);
                     context_->txn_->set_prev_lsn(lsn);
-                    printf("[DEBUG] Set prev_lsn for transaction\n");
                 }
             }
 

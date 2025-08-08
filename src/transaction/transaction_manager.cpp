@@ -114,7 +114,6 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
         delete write_record;
     }
     write_set->clear();
-    std::cout << "[DEBUG] TransactionManager::commit: write_set cleaned" << std::endl;
 
     // 4 日志刷入磁盘
     if (log_manager != nullptr) {
@@ -182,7 +181,6 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 std::cout << "[DEBUG] INSERT_TUPLE rollback: deleting record at (" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
                 // 首先获取当前记录用于删除索引项
                 auto insert_record = fh->get_record(rid, nullptr);
-                std::cout << "[DEBUG] Got record for index deletion" << std::endl;
                 
                 // 删除索引项
                 for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
@@ -199,14 +197,12 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 }
                 // 删除记录
                 fh->delete_record(rid, nullptr);
-                std::cout << "[DEBUG] INSERT_TUPLE rollback completed" << std::endl;
                 break;
             }
             case WType::DELETE_TUPLE: {
                 // 回滚删除：重新插入删除的记录和对应的索引项
                 std::cout << "[DEBUG] DELETE_TUPLE rollback: reinserting record at (" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
                 fh->insert_record(rid, write_record->GetRecord().data);
-                std::cout << "[DEBUG] Record reinserted" << std::endl;
                 // 重新插入索引项
                 for(size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
                     auto& index = tab_meta.indexes[idx];
@@ -220,7 +216,6 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                     index_handle->insert_entry(key, rid, txn);
                     delete[] key;
                 }
-                std::cout << "[DEBUG] DELETE_TUPLE rollback completed" << std::endl;
                 break;
             }
             case WType::UPDATE_TUPLE: {
@@ -257,7 +252,6 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 
                 // 恢复记录到原始状态
                 fh->update_record(rid, write_record->GetRecord().data, nullptr);
-                std::cout << "[DEBUG] UPDATE_TUPLE rollback completed" << std::endl;
                 break;
             }
         }
@@ -380,11 +374,19 @@ std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink undo_link
         return std::nullopt;
     }
     
-    auto txn = get_transaction(undo_link.prev_txn_);
-    if (txn == nullptr) {
+    // 使用线程安全的方式检查事务是否存在
+    std::unique_lock<std::mutex> lock(latch_);
+    auto it = txn_map.find(undo_link.prev_txn_);
+    if (it == txn_map.end()) {
+        lock.unlock();
         return std::nullopt;
     }
     
+    // 获取事务对象
+    auto txn = it->second;
+    lock.unlock();
+    
+    // 直接获取undo日志，不检查线程ID
     return txn->GetUndoLog(undo_link.prev_log_idx_);
 }
 
@@ -422,27 +424,27 @@ bool TransactionManager::IsVisible(Transaction* txn, txn_id_t version_txn_id, ti
         return true;
     }
     
-    // 获取修改事务
-    auto modifier_txn = get_transaction(version_txn_id);
-    if (modifier_txn == nullptr) {
-        // 修改事务已经不存在，检查时间戳
-        return version_ts < txn->get_start_ts();
-    }
+    // 检查修改事务是否还在运行
+    std::unique_lock<std::mutex> lock(latch_);
+    bool is_running = (running_txns_.find(version_txn_id) != running_txns_.end());
     
-    // 如果修改事务还在运行或者已经中止，则不可见
-    if (modifier_txn->get_state() == TransactionState::DEFAULT ||
-        modifier_txn->get_state() == TransactionState::GROWING ||
-        modifier_txn->get_state() == TransactionState::SHRINKING ||
-        modifier_txn->get_state() == TransactionState::ABORTED) {
+    if (is_running) {
+        // 修改事务还在运行，不可见
+        lock.unlock();
         return false;
     }
     
-    // 如果修改事务已经提交，检查时间戳
-    if (modifier_txn->get_state() == TransactionState::COMMITTED) {
-        return modifier_txn->get_commit_ts() < txn->get_start_ts();
-    }
+    // 检查事务是否存在于txn_map中
+    bool txn_exists = (txn_map.find(version_txn_id) != txn_map.end());
+    lock.unlock();
     
-    return false;
+    if (txn_exists) {
+        // 事务存在但不在running_txns_中，说明已经提交，检查时间戳
+        return version_ts < txn->get_start_ts();
+    } else {
+        // 事务不存在，说明已经中止，不可见
+        return false;
+    }
 }
 
 /**
@@ -477,15 +479,14 @@ std::unique_ptr<RmRecord> TransactionManager::ReconstructTuple(const RmRecord* b
         auto modifier_txn_id = current_undo_link.prev_txn_;
         
         // 检查这个版本对当前事务是否可见
-        if (!IsVisible(txn, modifier_txn_id, undo_log.ts_)) {
-            // 如果不可见，需要应用undo日志来回溯到更早的版本
+        if (IsVisible(txn, modifier_txn_id, undo_log.ts_)) {
+            // 如果可见，使用这个版本并停止回溯
             if (undo_log.tuple_test_ != nullptr) {
                 result = std::make_unique<RmRecord>(undo_log.tuple_test_->size, undo_log.tuple_test_->data);
             }
-        } else {
-            // 如果可见，停止回溯
             break;
         }
+        // 如果不可见，继续回溯到更早的版本
         
         // 移动到下一个undo链接
         current_undo_link = undo_log.prev_version_;
