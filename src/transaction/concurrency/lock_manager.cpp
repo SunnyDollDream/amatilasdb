@@ -69,19 +69,27 @@ bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int
     
     LockDataId lock_data_id(tab_fd, rid, LockDataType::RECORD);
     
+    std::cout << "[DEBUG] lock_exclusive_on_record: txn_id=" << txn->get_transaction_id()
+              << ", rid=(" << rid.page_no << "," << rid.slot_no << "), tab_fd=" << tab_fd << std::endl;
+    
     // 检查事务是否已经持有该锁
     auto lock_set = txn->get_lock_set();
     if (lock_set->find(lock_data_id) != lock_set->end()) {
+        std::cout << "[DEBUG] lock_exclusive_on_record: already holds lock" << std::endl;
         return true; // 已经持有锁
     }
     
     // 获取或创建锁请求队列
     auto& queue = lock_table_[lock_data_id];
     
+    std::cout << "[DEBUG] lock_exclusive_on_record: current group_lock_mode=" << (int)queue.group_lock_mode_
+              << ", queue_size=" << queue.request_queue_.size() << std::endl;
+    
     // 检查是否可以立即获得排他锁（队列为空或只有当前事务的请求）
     bool can_grant = (queue.group_lock_mode_ == GroupLockMode::NON_LOCK);
     
     if (can_grant) {
+        std::cout << "[DEBUG] lock_exclusive_on_record: can grant lock immediately" << std::endl;
         // 可以立即获得锁
         LockRequest request(txn->get_transaction_id(), LockMode::EXCLUSIVE);
         request.granted_ = true;
@@ -92,9 +100,11 @@ bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int
         
         // 将锁添加到事务的锁集合中
         lock_set->insert(lock_data_id);
+        std::cout << "[DEBUG] lock_exclusive_on_record: lock granted successfully" << std::endl;
         return true;
     }
     
+    std::cout << "[DEBUG] lock_exclusive_on_record: cannot grant lock, returning false" << std::endl;
     // 不能立即获得锁，使用no-wait策略直接返回false
     return false;
 }
@@ -284,9 +294,17 @@ bool LockManager::lock_IX_on_table(Transaction* txn, int tab_fd) {
 bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
     std::unique_lock<std::mutex> lock(latch_);
     
+    std::cout << "[DEBUG] unlock: txn_id=" << txn->get_transaction_id() 
+              << ", lock_data_id=(fd=" << lock_data_id.fd_ << ", type=" << (int)lock_data_id.type_;
+    if (lock_data_id.type_ == LockDataType::RECORD) {
+        std::cout << ", rid=(" << lock_data_id.rid_.page_no << "," << lock_data_id.rid_.slot_no << ")";
+    }
+    std::cout << ")" << std::endl;
+    
     // 检查锁表中是否存在该锁
     auto it = lock_table_.find(lock_data_id);
     if (it == lock_table_.end()) {
+        std::cout << "[DEBUG] unlock: lock not found in table" << std::endl;
         return false; // 锁不存在
     }
     
@@ -304,8 +322,11 @@ bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
     }
     
     if (req_it == request_queue.end()) {
+        std::cout << "[DEBUG] unlock: transaction does not hold this lock" << std::endl;
         return false; // 事务没有持有该锁
     }
+    
+    std::cout << "[DEBUG] unlock: removing lock request, lock_mode=" << (int)req_it->lock_mode_ << std::endl;
     
     // 移除锁请求
     request_queue.erase(req_it);
@@ -316,13 +337,16 @@ bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
     
     // 如果队列为空，重置组锁模式并可能删除队列
     if (request_queue.empty()) {
+        std::cout << "[DEBUG] unlock: queue empty, removing from lock_table" << std::endl;
         queue.group_lock_mode_ = GroupLockMode::NON_LOCK;
         lock_table_.erase(it);
     } else {
+        std::cout << "[DEBUG] unlock: queue not empty, updating group lock mode" << std::endl;
         // 重新计算组锁模式
         update_group_lock_mode(queue);
     }
     
+    std::cout << "[DEBUG] unlock: success" << std::endl;
     return true;
 }
 

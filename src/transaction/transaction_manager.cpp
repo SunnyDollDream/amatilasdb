@@ -298,7 +298,7 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
     // 5 更新事务状态
     txn->set_state(TransactionState::ABORTED);
     
-    // MVCC: 回滚事务的所有版本
+    // 6 MVCC: 回滚事务的所有版本（在释放锁之后）
     MVCCManager::get_instance().rollback_transaction(txn->get_transaction_id());
     
     // MVCC: 从活跃事务集合中移除
