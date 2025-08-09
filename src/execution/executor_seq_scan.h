@@ -120,19 +120,33 @@ public:
             if (context_ && context_->txn_) {
                 // 使用全局txn_manager进行可见性检查
                 extern std::unique_ptr<TransactionManager> txn_manager;
-                auto visibility = txn_manager->GetTupleVisibility(
-                    scan_->rid(), context_->txn_, tab_name_);
-                if (visibility != TransactionManager::TupleVisibility::VISIBLE) {
+                auto visibility_result = txn_manager->GetTupleVisibility(
+                    scan_->rid(), context_->txn_);
+                if (!visibility_result.is_visible) {
                     scan_->next();
                     continue;
                 }
-            }
-            
-            auto rec = fh_->get_record(scan_->rid(), context_);
-            if (check_cons(fed_conds_, rec.get(), cols_))
-            {
-                rid_ = scan_->rid();
-                break;
+                
+                // 如果有可见记录，使用版本链中的记录；否则使用磁盘记录
+                std::unique_ptr<RmRecord> rec;
+                if (visibility_result.visible_record.has_value()) {
+                    rec = std::make_unique<RmRecord>(visibility_result.visible_record.value());
+                } else {
+                    rec = fh_->get_record(scan_->rid(), context_);
+                }
+                
+                if (check_cons(fed_conds_, rec.get(), cols_))
+                {
+                    rid_ = scan_->rid();
+                    break;
+                }
+            } else {
+                auto rec = fh_->get_record(scan_->rid(), context_);
+                if (check_cons(fed_conds_, rec.get(), cols_))
+                {
+                    rid_ = scan_->rid();
+                    break;
+                }
             }
             scan_->next();
         }
@@ -147,19 +161,33 @@ public:
             if (context_ && context_->txn_) {
                 // 使用全局txn_manager进行可见性检查
                 extern std::unique_ptr<TransactionManager> txn_manager;
-                auto visibility = txn_manager->GetTupleVisibility(
-                    scan_->rid(), context_->txn_, tab_name_);
-                if (visibility != TransactionManager::TupleVisibility::VISIBLE) {
+                auto visibility_result = txn_manager->GetTupleVisibility(
+                    scan_->rid(), context_->txn_);
+                if (!visibility_result.is_visible) {
                     scan_->next();
                     continue;
                 }
-            }
-            
-            auto rec = fh_->get_record(scan_->rid(), context_);
-            if (check_cons(fed_conds_, rec.get(), cols_))
-            {
-                rid_ = scan_->rid();
-                break;
+                
+                // 如果有可见记录，使用版本链中的记录；否则使用磁盘记录
+                std::unique_ptr<RmRecord> rec;
+                if (visibility_result.visible_record.has_value()) {
+                    rec = std::make_unique<RmRecord>(visibility_result.visible_record.value());
+                } else {
+                    rec = fh_->get_record(scan_->rid(), context_);
+                }
+                
+                if (check_cons(fed_conds_, rec.get(), cols_))
+                {
+                    rid_ = scan_->rid();
+                    break;
+                }
+            } else {
+                auto rec = fh_->get_record(scan_->rid(), context_);
+                if (check_cons(fed_conds_, rec.get(), cols_))
+                {
+                    rid_ = scan_->rid();
+                    break;
+                }
             }
             scan_->next();
         }
@@ -184,6 +212,17 @@ public:
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
         }
+        
+        // MVCC可见性检查并获取正确的记录版本
+        if (context_ && context_->txn_) {
+            extern std::unique_ptr<TransactionManager> txn_manager;
+            auto visibility_result = txn_manager->GetTupleVisibility(
+                rid_, context_->txn_);
+            if (visibility_result.visible_record.has_value()) {
+                return std::make_unique<RmRecord>(visibility_result.visible_record.value());
+            }
+        }
+        
         return fh_->get_record(rid_, context_);
     }
 

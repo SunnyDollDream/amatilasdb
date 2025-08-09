@@ -174,8 +174,22 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
         running_txns_.RemoveTxn(txn->get_read_ts());
     }
     
-    // 3. MVCC: 清理已回滚的版本
+    // 3. MVCC: 清理已回滚的版本和undo_log时间戳
     auto write_set = txn->get_write_set();
+    
+    // 首先清理undo_log的时间戳，标记为已回滚
+    size_t undo_log_num = txn->GetUndoLogNum();
+    std::cout << "[ABORT_DEBUG] Cleaning up " << undo_log_num << " undo logs for aborted transaction " << txn->get_transaction_id() << std::endl;
+    for (size_t i = 0; i < undo_log_num; i++) {
+        auto undo_log = txn->GetUndoLog(i);
+        std::cout << "[ABORT_DEBUG] Undo log " << i << " before cleanup: ts_=" << undo_log.ts_ << std::endl;
+        // 将时间戳设置为一个特殊值，表示已回滚（使用-2表示已回滚）
+        undo_log.ts_ = -2;  // ABORTED_TS
+        txn->ModifyUndoLog(i, undo_log);
+        std::cout << "[ABORT_DEBUG] Undo log " << i << " after cleanup: ts_=" << undo_log.ts_ << std::endl;
+    }
+    
+    // 然后清理版本链
     for (auto *write_record : *write_set) {
         if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
             write_record->GetWriteType() == WType::DELETE_TUPLE) {
@@ -196,7 +210,7 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
 
         switch (type) {
         case WType::INSERT_TUPLE: {
-            // 回滚插入：删除记录和索引项
+            // 回滚插入：删除索引项，并标记版本为已回滚（不删除版本链）
             auto insert_record = fh->get_record(rid, nullptr);
             
             // 删除索引项
@@ -217,8 +231,8 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
                 index_handle->delete_entry(key, txn);
                 delete[] key;
             }
-            // 删除记录
-            fh->delete_record(rid, nullptr);
+            // 对于INSERT操作，不清理版本链，记录已通过undo log时间戳标记为已回滚
+            // 这样记录仍然存在但对所有事务都不可见
             break;
         }
         case WType::DELETE_TUPLE: {
@@ -227,7 +241,7 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
             break;
         }
         case WType::UPDATE_TUPLE: {
-            // 回滚更新：恢复数据记录并更新索引以恢复旧键
+            // 回滚更新：恢复数据记录和索引
             auto update_current_record = fh->get_record(rid, nullptr);
 
             // 更新索引：删除当前记录的索引项，插入原始记录的索引项
@@ -266,6 +280,9 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
 
             // 恢复记录到原始状态
             fh->update_record(rid, write_record->GetRecord().data, nullptr);
+            
+            // 对于UPDATE操作，不清理版本链，只标记undo log为已回滚
+            // 这样可以保持记录的可见性
             break;
         }
         }
@@ -765,10 +782,13 @@ TransactionManager::TupleVisibilityResult TransactionManager::GetTupleVisibility
       result.is_visible = true;
       
       // 找到可见版本，返回完整记录
-      if (undo_log.tuple_last_ != nullptr) {
-        result.visible_record = RmRecord(*undo_log.tuple_last_);
-      } else if (undo_log.tuple_test_ != nullptr) {
+      // 对于UPDATE操作，tuple_test_是修改前的数据，tuple_last_是修改后的数据
+      // 我们应该返回修改前的数据（tuple_test_），因为这是该版本应该显示的内容
+      if (undo_log.tuple_test_ != nullptr) {
         result.visible_record = RmRecord(*undo_log.tuple_test_);
+      } else if (undo_log.tuple_last_ != nullptr) {
+        // 对于INSERT操作，只有tuple_last_，返回插入的记录
+        result.visible_record = RmRecord(*undo_log.tuple_last_);
       }
       return result;
     }
@@ -909,6 +929,12 @@ bool TransactionManager::IsVersionVisible(const UndoLink& undo_link, const UndoL
     std::cout << "[MVCC_DEBUG]   - read_view: " << (read_view ? "exists" : "null") << std::endl;
     
     // 检查版本时间戳
+    if (undo_log.ts_ == -2) {
+        // 已回滚的版本，对所有事务都不可见
+        std::cout << "[MVCC_DEBUG]   - Aborted version (ts_=-2), visible: false" << std::endl;
+        return false;
+    }
+    
     if (undo_log.ts_ == INVALID_TS) {
         // 未提交的版本，只有创建该版本的事务自己可见
         txn_id_t creator_txn_id = undo_link.prev_txn_;
