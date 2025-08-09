@@ -207,6 +207,9 @@ public:
             undo_log.tuple_last_ = new RmRecord(new_rec);
             undo_log.ts_ = INVALID_TS;
             
+            std::cout << "[UPDATE_DEBUG] Created undo_log with ts_=" << undo_log.ts_ << " (INVALID_TS=" << INVALID_TS << ")" << std::endl;
+            std::cout << "[UPDATE_DEBUG] Transaction ID: " << context_->txn_->get_transaction_id() << std::endl;
+            
             auto current_version = txn_manager->GetVersionLink(rid);
             if (current_version.has_value()) {
                 undo_log.prev_version_ = current_version->prev_;

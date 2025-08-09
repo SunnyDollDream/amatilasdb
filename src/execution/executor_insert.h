@@ -59,6 +59,12 @@ class InsertExecutor : public AbstractExecutor {
         // 使用标准的GetTupleVisibility方法检查可见性
         auto visibility = txn_manager->GetTupleVisibility(*rid, context_->txn_, tab_name_);
         if (visibility == TransactionManager::TupleVisibility::INVISIBLE) {
+            // 如果记录对当前事务不可见（已被其他事务删除），允许重新插入
+            return false;
+        }
+        
+        // 如果记录可见且被标记为删除，说明是当前事务删除的，不允许重新插入
+        if (visibility == TransactionManager::TupleVisibility::VISIBLE) {
             throw TransactionAbortException(context_->txn_->get_transaction_id(), 
                                           AbortReason::DEADLOCK_PREVENTION);
         }

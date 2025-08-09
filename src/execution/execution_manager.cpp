@@ -112,18 +112,11 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             {
                 // 显示开启一个事务
                 context->txn_->set_txn_mode(true);
-                // 设置事务状态为GROWING
-                context->txn_->set_state(TransactionState::GROWING);
-                // 清空write_set，开始新的事务
-                context->txn_->get_write_set()->clear();
-                context->txn_->get_lock_set()->clear();
                 
-                // 记录BEGIN日志
-                if (context->log_mgr_ != nullptr) {
-                    BeginLogRecord begin_log(context->txn_->get_transaction_id());
-                    lsn_t lsn = context->log_mgr_->add_log_to_buffer(&begin_log);
-                    context->txn_->set_prev_lsn(lsn);
-                }
+                // 重要修复：调用TransactionManager::begin来正确注册活跃事务
+                // 这确保事务被添加到活跃事务列表中，ReadView才能正确工作
+                context->txn_ = txn_mgr_->begin(context->txn_, context->log_mgr_);
+                
                 break;
             }  
             case T_Transaction_commit:

@@ -163,7 +163,9 @@ inline auto ModifyUndoLog(int log_idx, UndoLog new_log) {
 /** @return 此事务中撤销日志的索引 */
 inline auto AppendUndoLog(UndoLog log) -> UndoLink {
   std::scoped_lock<std::mutex> lck(latch_);
+  std::cout << "[APPEND_UNDO_DEBUG] Appending undo_log with ts_=" << log.ts_ << " to transaction " << txn_id_ << std::endl;
   undo_logs_.emplace_back(std::move(log));
+  std::cout << "[APPEND_UNDO_DEBUG] After append, undo_log ts_=" << undo_logs_.back().ts_ << std::endl;
   return {txn_id_, static_cast<int>(undo_logs_.size() - 1)};
 }
 inline auto GetUndoLog(size_t log_id) -> UndoLog {

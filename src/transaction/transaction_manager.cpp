@@ -38,7 +38,7 @@ Transaction *TransactionManager::begin(Transaction *txn,
 
   // 1. 判断传入事务参数是否为空指针
   if (txn == nullptr) {
-    txn = new Transaction(next_txn_id_.fetch_add(1), IsolationLevel::READ_COMMITTED);
+    txn = new Transaction(next_txn_id_.fetch_add(1), IsolationLevel::REPEATABLE_READ);
   }
   
   std::unique_lock<std::mutex> lock(latch_);
@@ -94,10 +94,14 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
     
     // 3. MVCC: 更新所有撤销日志的时间戳
     size_t undo_log_num = txn->GetUndoLogNum();
+    std::cout << "[COMMIT_DEBUG] Committing transaction " << txn->get_transaction_id() << " with commit_ts=" << txn->get_commit_ts() << std::endl;
+    std::cout << "[COMMIT_DEBUG] Updating " << undo_log_num << " undo logs" << std::endl;
     for (size_t i = 0; i < undo_log_num; i++) {
         auto undo_log = txn->GetUndoLog(i);
+        std::cout << "[COMMIT_DEBUG] Undo log " << i << " before: ts_=" << undo_log.ts_ << std::endl;
         undo_log.ts_ = txn->get_commit_ts();
         txn->ModifyUndoLog(i, undo_log);
+        std::cout << "[COMMIT_DEBUG] Undo log " << i << " after: ts_=" << undo_log.ts_ << std::endl;
     }
     
     // 4. MVCC: 标记所有版本为已提交状态
@@ -584,35 +588,133 @@ std::shared_ptr<ReadView> TransactionManager::CreateReadViewForTransaction(Trans
  * @return TupleVisibility 可见性状态
  */
 TransactionManager::TupleVisibility TransactionManager::GetTupleVisibility(const Rid& rid, Transaction* txn, const std::string& table_name) {
+  std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility START ==========" << std::endl;
+  std::cout << "[MVCC_DEBUG] Table: " << table_name << ", RID(" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
+  std::cout << "[MVCC_DEBUG] Current txn_id: " << txn->get_transaction_id() << ", state: " << static_cast<int>(txn->get_state()) << std::endl;
+  std::cout << "[MVCC_DEBUG] Isolation level: " << static_cast<int>(txn->get_isolation_level()) << std::endl;
+  
   // 获取版本链接
   auto version_link = GetVersionLink(rid);
   if (!version_link.has_value()) {
+    std::cout << "[MVCC_DEBUG] No version link found for RID(" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
+    std::cout << "[MVCC_DEBUG] Returning VISIBLE (base version)" << std::endl;
+    std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
     return TupleVisibility::VISIBLE; // 没有版本信息，原始版本可见
   }
   
-  // 获取undo日志
-  auto undo_log_opt = GetUndoLogOptional(version_link->prev_);
-  if (!undo_log_opt.has_value()) {
-    return TupleVisibility::VISIBLE; // 没有undo日志，原始版本可见
-  }
+  std::cout << "[MVCC_DEBUG] Version link found:" << std::endl;
+  std::cout << "[MVCC_DEBUG]   - in_progress: " << version_link->in_progress_ << std::endl;
+  std::cout << "[MVCC_DEBUG]   - prev_txn: " << version_link->prev_.prev_txn_ << std::endl;
+  std::cout << "[MVCC_DEBUG]   - last_txn_id: " << version_link->last_txn_id_ << std::endl;
+  std::cout << "[MVCC_DEBUG]   - last_is_deleted: " << version_link->last_is_deleted_ << std::endl;
   
+  // 获取或创建ReadView
   auto read_view = txn->GetReadView(this);
+  std::cout << "[MVCC_DEBUG] Current ReadView: " << (read_view ? "exists" : "null") << std::endl;
   if (!read_view) {
+    std::cout << "[MVCC_DEBUG] Creating new ReadView for transaction " << txn->get_transaction_id() << std::endl;
     read_view = CreateReadViewForTransaction(txn);
+    std::cout << "[MVCC_DEBUG] ReadView created with min_trx_id: " << read_view->min_trx_id_ << ", max_trx_id: " << read_view->max_trx_id_ << std::endl;
+    std::cout << "[MVCC_DEBUG] Active transactions count: " << read_view->m_ids_.size() << std::endl;
+  } else {
+    std::cout << "[MVCC_DEBUG] Using existing ReadView with min_trx_id: " << read_view->min_trx_id_ << ", max_trx_id: " << read_view->max_trx_id_ << std::endl;
   }
   
-  // 使用IsVersionVisible判断可见性
-  bool visible = IsVersionVisible(version_link->prev_, undo_log_opt.value(), read_view, txn);
-  
-  if (visible) {
-    // 检查是否为删除操作
-    if (undo_log_opt->is_deleted_) {
+  // 首先检查是否是当前事务的修改
+  if (version_link->in_progress_ && version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
+    std::cout << "[MVCC_DEBUG] Current transaction's modification (txn_id: " << txn->get_transaction_id() << "), returning VISIBLE" << std::endl;
+    auto undo_log_opt = GetUndoLogOptional(version_link->prev_);
+    if (undo_log_opt.has_value() && undo_log_opt->is_deleted_) {
+      std::cout << "[MVCC_DEBUG] Current transaction's DELETE operation, returning DELETED" << std::endl;
+      std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
       return TupleVisibility::DELETED;
     }
+    std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
     return TupleVisibility::VISIBLE;
   }
   
-  return TupleVisibility::INVISIBLE;
+  // 如果版本链正在进行中但不是当前事务的修改，则不可见
+  if (version_link->in_progress_) {
+    std::cout << "[MVCC_DEBUG] Version in progress by other transaction (txn_id: " << version_link->prev_.prev_txn_ << " != " << txn->get_transaction_id() << "), record not visible" << std::endl;
+    // 对于其他事务正在进行的修改，记录不可见（防止脏读）
+    auto undo_log_opt = GetUndoLogOptional(version_link->prev_);
+    if (undo_log_opt.has_value() && undo_log_opt->tuple_test_ != nullptr) {
+      // 这是UPDATE操作，但其他事务未提交，所以不可见
+      std::cout << "[MVCC_DEBUG] Other transaction's uncommitted UPDATE, returning INVISIBLE" << std::endl;
+      std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+      return TupleVisibility::INVISIBLE;
+    } else {
+      // 这是INSERT操作，记录不可见
+      std::cout << "[MVCC_DEBUG] Other transaction's uncommitted INSERT, returning INVISIBLE" << std::endl;
+      std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+      return TupleVisibility::INVISIBLE;
+    }
+  }
+  
+  // 遍历版本链，寻找可见版本
+  auto current_link = version_link->prev_;
+  std::optional<UndoLog> undo_log_opt;
+  int version_count = 0;
+  
+  std::cout << "[MVCC_DEBUG] Starting version chain traversal..." << std::endl;
+  
+  while (current_link.IsValid()) {
+    version_count++;
+    std::cout << "[MVCC_DEBUG] Checking version " << version_count << ", txn_id=" << current_link.prev_txn_ << ", log_idx=" << current_link.prev_log_idx_ << std::endl;
+    
+    undo_log_opt = GetUndoLogOptional(current_link);
+    if (!undo_log_opt.has_value()) {
+      std::cout << "[MVCC_DEBUG] No undo log found for version " << version_count << ", breaking chain traversal" << std::endl;
+      break;
+    }
+    
+    const auto& undo_log = *undo_log_opt;
+    std::cout << "[MVCC_DEBUG] Version " << version_count << " details: ts=" << undo_log.ts_ << ", is_deleted=" << undo_log.is_deleted_ << std::endl;
+    
+    bool visible = IsVersionVisible(current_link, undo_log, read_view, txn);
+    std::cout << "[MVCC_DEBUG] Version " << version_count << " visibility check result: " << visible << std::endl;
+    
+    if (visible) {
+      if (undo_log.is_deleted_) {
+        std::cout << "[MVCC_DEBUG] Found visible deleted version (version " << version_count << "), returning DELETED" << std::endl;
+        std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+        return TupleVisibility::DELETED;
+      }
+      std::cout << "[MVCC_DEBUG] Found visible version (version " << version_count << "), returning VISIBLE" << std::endl;
+      std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+      return TupleVisibility::VISIBLE;
+    }
+    
+    current_link = undo_log.prev_version_;
+    std::cout << "[MVCC_DEBUG] Moving to next version in chain..." << std::endl;
+  }
+  
+  // 版本链中没有可见版本，检查基础版本是否可见
+  std::cout << "[MVCC_DEBUG] No visible version found in chain (checked " << version_count << " versions), checking base version" << std::endl;
+  if (undo_log_opt.has_value()) {
+    std::cout << "[MVCC_DEBUG] Last undo log details: tuple_test=" << (undo_log_opt->tuple_test_ ? "not null" : "null") << ", tuple_last=" << (undo_log_opt->tuple_last_ ? "not null" : "null") << std::endl;
+    if (undo_log_opt->tuple_test_ != nullptr) {
+      // 这是一个UPDATE操作，需要检查基础版本的可见性
+      // 基础版本默认认为是已提交的，但需要通过ReadView检查
+      std::cout << "[MVCC_DEBUG] UPDATE operation detected, checking base version visibility" << std::endl;
+      // 对于基础版本，我们需要检查它是否在当前事务的ReadView中可见
+      // 如果基础版本是在当前事务开始之前提交的，则可见
+      // 这里我们假设基础版本是在事务开始之前就存在的原始数据，应该可见
+      std::cout << "[MVCC_DEBUG] Assuming base version is visible (pre-existing data), returning VISIBLE" << std::endl;
+      std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+      return TupleVisibility::VISIBLE;
+    } else {
+      // 这是一个INSERT操作且版本链中没有可见版本，整个记录不可见
+      std::cout << "[MVCC_DEBUG] INSERT operation not visible (no visible versions in chain), returning INVISIBLE" << std::endl;
+      std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+      return TupleVisibility::INVISIBLE;
+    }
+  } else {
+    // 没有undo log但有版本链接，说明基础版本存在且可见
+    std::cout << "[MVCC_DEBUG] No undo log but has version link, base version assumed visible" << std::endl;
+    std::cout << "[MVCC_DEBUG] ========== GetTupleVisibility END ==========" << std::endl;
+    return TupleVisibility::VISIBLE;
+  }
 }
 
 /**
@@ -643,20 +745,7 @@ TransactionManager::TupleVisibilityResult TransactionManager::GetTupleVisibility
   // 至少有一个版本，遍历版本链，使用ReadView标准可见性规则
   auto current_link = version_link->prev_;
 
-  // 首先检查是否是当前事务的修改（无论ReadView如何，当前事务总能看到自己的修改）
-   if (version_link->in_progress_ && current_txn != nullptr) {
-     if (version_link->prev_.prev_txn_ == current_txn->get_transaction_id()) {
-       result.is_current_txn_version = true;
-       auto undo_log_opt = GetUndoLogOptional(current_link);
-       if (undo_log_opt.has_value() && undo_log_opt->is_deleted_) {
-         // 如果是删除标记，直接返回不可见
-         result.is_visible = false;
-         return result;
-       }
-       result.is_visible = true;
-       return result;
-     }
-   }
+  // 移除错误的当前事务检查逻辑，让所有版本都通过标准的可见性检查
   
   std::optional<UndoLog> undo_log_opt;
   while (current_link.IsValid()) {
@@ -687,13 +776,24 @@ TransactionManager::TupleVisibilityResult TransactionManager::GetTupleVisibility
     current_link = undo_log.prev_version_;
   }
   
-  // 版本链中没有可见版本，遍历到版本链的最前方，但是不知道最前方版本是insert还是update
-  // insert版本不可见， update版本不可见
-  if (undo_log_opt.has_value() && undo_log_opt->tuple_test_ != nullptr) {
-    // 如果是update版本不可见，再前一个commit版本一定是insert或update，一定可见
-    result.is_visible = true;
-    result.visible_record = RmRecord(*undo_log_opt->tuple_test_);
-  } // 如果是insert版本不可见，再前面没有任何版本，一定不可见
+  // 版本链中没有可见版本，检查基础版本是否可见
+  // 如果版本链的最后一个版本是INSERT操作且不可见，则整个记录不可见
+  // 如果版本链的最后一个版本是UPDATE操作且不可见，则需要检查基础版本的可见性
+  if (undo_log_opt.has_value()) {
+    if (undo_log_opt->tuple_test_ != nullptr) {
+      // 这是一个UPDATE操作，需要检查基础版本的可见性
+      // 基础版本的事务ID应该从版本链的起始获取
+      // 对于基础版本，我们认为它是已提交的，所以需要通过ReadView检查
+      result.is_visible = false;  // 默认不可见，除非通过可见性检查
+      result.visible_record = RmRecord(*undo_log_opt->tuple_test_);
+    } else {
+      // 这是一个INSERT操作且不可见，整个记录不可见
+      result.is_visible = false;
+    }
+  } else {
+    // 没有版本链但有版本链接，基础版本默认不可见
+    result.is_visible = false;
+  }
   
   return result;
 }
@@ -802,16 +902,33 @@ void TransactionManager::CleanupAbortedVersion(Rid rid, txn_id_t txn_id) {
  * @return bool 是否可见
  */
 bool TransactionManager::IsVersionVisible(const UndoLink& undo_link, const UndoLog& undo_log, std::shared_ptr<ReadView> read_view, Transaction* current_txn) {
+    std::cout << "[MVCC_DEBUG] IsVersionVisible called:" << std::endl;
+    std::cout << "[MVCC_DEBUG]   - undo_link.prev_txn_: " << undo_link.prev_txn_ << std::endl;
+    std::cout << "[MVCC_DEBUG]   - undo_log.ts_: " << undo_log.ts_ << " (INVALID_TS=" << INVALID_TS << ")" << std::endl;
+    std::cout << "[MVCC_DEBUG]   - current_txn_id: " << (current_txn ? current_txn->get_transaction_id() : -1) << std::endl;
+    std::cout << "[MVCC_DEBUG]   - read_view: " << (read_view ? "exists" : "null") << std::endl;
+    
     // 检查版本时间戳
     if (undo_log.ts_ == INVALID_TS) {
         // 未提交的版本，只有创建该版本的事务自己可见
         txn_id_t creator_txn_id = undo_link.prev_txn_;
-        return (current_txn != nullptr && 
-                creator_txn_id == current_txn->get_transaction_id());
+        bool visible = (current_txn != nullptr && 
+                       creator_txn_id == current_txn->get_transaction_id());
+        std::cout << "[MVCC_DEBUG]   - Uncommitted version, creator_txn_id: " << creator_txn_id << ", visible: " << visible << std::endl;
+        return visible;
     }
 
-    // 使用ReadView的标准可见性规则
-    return read_view->IsVisible(undo_link.prev_txn_);
+    // 对于已提交的版本，使用ReadView的标准可见性规则
+    if (read_view == nullptr) {
+        // 如果没有ReadView，默认所有已提交的版本都可见
+        std::cout << "[MVCC_DEBUG]   - No ReadView, committed version visible: true" << std::endl;
+        return true;
+    }
+    
+    bool visible = read_view->IsVisible(undo_link.prev_txn_);
+    std::cout << "[MVCC_DEBUG]   - ReadView visibility check for txn_id " << undo_link.prev_txn_ << ": " << visible << std::endl;
+    std::cout << "[MVCC_DEBUG]   - ReadView details: creator=" << read_view->creator_trx_id_ << ", min=" << read_view->min_trx_id_ << ", max=" << read_view->max_trx_id_ << std::endl;
+    return visible;
 }
 
 /**
