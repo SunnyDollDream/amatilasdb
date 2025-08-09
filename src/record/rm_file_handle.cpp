@@ -40,13 +40,16 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     }
 
     // MVCC版本可见性检查
+    std::cout << "[DEBUG] get_record: Starting MVCC visibility check for rid(" << rid.page_no << "," << rid.slot_no << ")" << std::endl;
     auto &mvcc_manager = MVCCManager::get_instance();
     timestamp_t read_ts = context->txn_->get_start_ts();
     txn_id_t reader_txn_id = context->txn_->get_transaction_id();
+    std::cout << "[DEBUG] get_record: reader_txn_id=" << reader_txn_id << ", read_ts=" << read_ts << std::endl;
 
     // 获取活跃事务集合用于可见性判断
     auto active_txns = mvcc_manager.get_active_txns();
     auto all_version_logs = mvcc_manager.get_undo_logs(rid, fd_, read_ts, reader_txn_id);
+    std::cout << "[DEBUG] get_record: Found " << all_version_logs.size() << " version logs" << std::endl;
 
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
 

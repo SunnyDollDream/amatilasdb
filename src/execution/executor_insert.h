@@ -34,6 +34,7 @@ public:
     tab_ = sm_manager_->db_.get_table(tab_name);
     values_ = std::move(values); // 使用移动语义避免不必要的拷贝
     tab_name_ = tab_name;
+    rid_ = {-1, -1}; // 初始化为无效RID
     if (values_.size() != tab_.cols.size()) {
       throw InvalidValueCountError();
     }
@@ -115,19 +116,32 @@ public:
           Rid found_rid = *leaf_node->get_rid(idx);
           std::cout << "[DEBUG] Found duplicate key in index, checking MVCC visibility for rid(" 
                     << found_rid.page_no << "," << found_rid.slot_no << ")" << std::endl;
+          std::cout << "[DEBUG] Current transaction ID: " << context_->txn_->get_transaction_id() << std::endl;
+          std::cout << "[DEBUG] Current transaction start_ts: " << context_->txn_->get_start_ts() << std::endl;
           
           try {
             // 尝试获取记录，如果记录对当前事务不可见，get_record会抛出异常或返回空
+            std::cout << "[DEBUG] Attempting to get_record for visibility check..." << std::endl;
             auto existing_record = fh_->get_record(found_rid, context_, tab_name_);
             if (existing_record != nullptr) {
               // 记录可见，确实存在重复键
-              std::cout << "[DEBUG] Record is visible, key conflict detected" << std::endl;
+              std::cout << "[DEBUG] Record is visible, key conflict detected - THROWING RMDBError" << std::endl;
               delete[] key;
               throw RMDBError("insert key not unique! --InsertExecutor::Next()");
+            } else {
+              std::cout << "[DEBUG] get_record returned nullptr, no conflict" << std::endl;
             }
-          } catch (const RecordNotFoundError&) {
-            // 记录不可见或已被删除，不算重复键
-            std::cout << "[DEBUG] Record not visible, no key conflict" << std::endl;
+          } catch (const RecordNotFoundError& e) {
+            // 记录不可见或已被删除，应该重用这个槽位
+            std::cout << "[DEBUG] Record not visible (RecordNotFoundError), will reuse slot: " << e.what() << std::endl;
+            // 设置要重用的RID
+            rid_ = found_rid;
+            delete[] key;
+            // 跳出循环，使用这个RID进行插入
+            goto reuse_slot;
+          } catch (const std::exception& e) {
+            std::cout << "[DEBUG] Other exception in get_record: " << e.what() << std::endl;
+            throw;
           }
         }
 
@@ -144,7 +158,18 @@ public:
 
     // Insert into record file
     std::cout << "[DEBUG] Inserting record into file" << std::endl;
-    rid_ = fh_->insert_record(rec.data, context_);
+    
+    reuse_slot:
+    // 检查是否需要重用现有槽位
+    if (rid_.page_no != -1 && rid_.slot_no != -1) {
+      // 重用现有槽位
+      std::cout << "[DEBUG] Reusing existing slot at rid: (" << rid_.page_no << ", "
+                << rid_.slot_no << ")" << std::endl;
+      fh_->insert_record(rid_, rec.data);
+    } else {
+      // 分配新槽位
+      rid_ = fh_->insert_record(rec.data, context_);
+    }
     std::cout << "[DEBUG] Record inserted at rid: (" << rid_.page_no << ", "
               << rid_.slot_no << ")" << std::endl;
 
