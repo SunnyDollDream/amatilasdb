@@ -178,6 +178,7 @@ public:
         // 创建undo日志表示这是一个新插入的记录
         UndoLog undo_log;
         undo_log.is_deleted_ = false;
+        // 创建RmRecord的副本用于undo日志
         undo_log.tuple_test_ = new RmRecord(rec);
         undo_log.ts_ = context_->txn_mgr_->GetNextTimestamp(); // 使用当前时间戳
         undo_log.prev_version_ = UndoLink{}; // 新记录没有前一个版本
@@ -191,12 +192,9 @@ public:
 
       // 记录INSERT日志
       if (context_->log_mgr_ != nullptr) {
-        // 创建一个临时的RmRecord副本用于日志记录，使用拷贝构造函数
-        RmRecord log_rec(rec);
-        // 将原始rec的allocated_设置为false，避免重复释放内存
-        rec.allocated_ = false;
+        // 直接使用rec创建日志记录，避免不必要的拷贝
         InsertLogRecord insert_log(context_->txn_->get_transaction_id(),
-                                   log_rec, rid_, tab_name_,
+                                   rec, rid_, tab_name_,
                                    context_->txn_->get_prev_lsn());
         lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&insert_log);
         context_->txn_->set_prev_lsn(lsn);
