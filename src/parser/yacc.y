@@ -34,7 +34,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGI
 %token LEQ NEQ GEQ T_EOF
 
 // type-specific tokens
-%token <sv_str> IDENTIFIER VALUE_STRING
+%token <sv_str> IDENTIFIER VALUE_STRING FILE_PATH
 %token <sv_int> VALUE_INT
 %token <sv_float> VALUE_FLOAT
 %token <sv_bool> VALUE_BOOL
@@ -48,7 +48,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGI
 %type <sv_expr> expr
 %type <sv_val> value
 %type <sv_vals> valueList
-%type <sv_str> tbName colName
+%type <sv_str> tbName colName filePath
 %type <sv_table_list> tableList
 %type <sv_strs> colNameList
 %type <sv_col> col
@@ -198,7 +198,7 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   LOAD VALUE_STRING INTO tbName
+    |   LOAD filePath INTO tbName
     {
         $$ = std::make_shared<LoadStmt>($2, $4);
     }
@@ -353,7 +353,7 @@ optWhereClause:
     ;
 
 whereClause:
-        condition 
+        condition
     {
         $$ = std::vector<std::shared_ptr<BinaryExpr>>{$1};
     }
@@ -574,9 +574,9 @@ tableList:
     ;
 
 opt_order_clause:
-    ORDER BY order_list      
-    { 
-        $$ = std::make_shared<OrderBy>($3); 
+    ORDER BY order_list
+    {
+        $$ = std::make_shared<OrderBy>($3);
     }
     |   /* epsilon */ { $$ = nullptr; }
     ;
@@ -593,11 +593,11 @@ order_list:
     ;
 
 order_item:
-    col opt_asc_desc 
-    { 
+    col opt_asc_desc
+    {
         $$ = std::make_shared<OrderByItem>($1, $2);
     }
-    ;   
+    ;
 
 opt_asc_desc:
     ASC          { $$ = OrderBy_ASC;     }
@@ -611,7 +611,7 @@ opt_limit_clause:
         $$ = $2;
     }
     | /* epsilon */ { $$ = -1; }
-    ;    
+    ;
 
 set_knob_type:
     ENABLE_NESTLOOP { $$ = EnableNestLoop; }
@@ -622,4 +622,5 @@ set_knob_type:
 tbName: IDENTIFIER;
 
 colName: IDENTIFIER;
+filePath: FILE_PATH
 %%

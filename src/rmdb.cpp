@@ -15,7 +15,6 @@ See the Mulan PSL v2 for more details. */
 #include <signal.h>
 #include <unistd.h>
 #include <atomic>
-#include <regex>  // 添加正则表达式支持
 
 #include "errors.h"
 #include "optimizer/optimizer.h"
@@ -33,9 +32,6 @@ See the Mulan PSL v2 for more details. */
 bool g_enable_output_file = true;
 
 static bool should_exit = false;
-
-// 匹配Load指令
-static const std::regex load_pattern(R"(\bLOAD\s+([^'"\s]+)\s+INTO\s+\w+)", std::regex_constants::icase);
 
 // 构建全局所需的管理器对象
 auto disk_manager = std::make_unique<DiskManager>();
@@ -134,24 +130,10 @@ void *client_handler(void *sock_fd)
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
         SetTransaction(&txn_id, context);
 
-        // 判断是否为Load指令
-        std::string sql_str(data_recv);
-        std::smatch match;
-        if (std::regex_search(sql_str, match, load_pattern)) {
-            std::string file_path = match[1].str();
-            // 检查文件路径是否已经有引号
-            if (file_path.front() != '\'' && file_path.front() != '\"') {
-                size_t pos = sql_str.find(file_path);
-                if (pos != std::string::npos) {
-                    sql_str.replace(pos, file_path.length(), "'" + file_path + "'");
-                }
-            }
-        }
-
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
         pthread_mutex_lock(buffer_mutex);
-        YY_BUFFER_STATE buf = yy_scan_string(sql_str.c_str());
+        YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0)
         {
             if (ast::parse_tree != nullptr)

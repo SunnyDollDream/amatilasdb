@@ -39,6 +39,7 @@ identifier {alpha}(_|{alpha}|{digit})*
 value_int {sign}?{digit}+
 value_float {sign}?{digit}+\.({digit}+)?
 value_string '[^']*'
+file_path [a-zA-Z0-9_./\-]+\.csv
 single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 
 %x STATE_COMMENT
@@ -105,7 +106,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "LOAD" { return LOAD; }
 "TRUE" {
     yylval->sv_bool = true;
-    return VALUE_BOOL; 
+    return VALUE_BOOL;
 }
 "FALSE" {
     yylval->sv_bool = false;
@@ -133,6 +134,10 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 {value_string} {
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
+}
+{file_path} {
+    yylval->sv_str = std::string(yytext);
+    return FILE_PATH;
 }
     /* EOF */
 <<EOF>> { return T_EOF; }
