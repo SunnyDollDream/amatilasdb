@@ -376,6 +376,7 @@ bool cleanup_version_chain_for_transaction(
     size_t committed_txn_count_ = 0;  // 已提交事务数量
     size_t logical_delete_records = 0;  // 逻辑删除记录数量
     static constexpr size_t GC_THRESHOLD = 1; // 每100个提交事务触发一次GC
+    static constexpr size_t CLEANUP_CHECK_INTERVAL = 100; // 每100个提交事务触发一次清理检查
 
     ConcurrencyMode concurrency_mode_;      // 事务使用的并发控制算法，目前只需要考虑2PL
     std::atomic<txn_id_t> next_txn_id_{0};  // 用于分发事务ID

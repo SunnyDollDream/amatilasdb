@@ -9,16 +9,22 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #pragma once
+#include "../errors.h"
 #include "execution_defs.h"
 #include "execution_manager.h"
 #include "executor_abstract.h"
-#include "index/ix.h"
-#include "system/sm.h"
-#include "recovery/log_manager.h"
+#include "../index/ix.h"
+#include "../system/sm.h"
+#include <cstddef>
+#include <cstring>
 #include <iostream>
-
+#include "../recovery/log_manager.h"
+#include "../transaction/txn_defs.h"
+#include "../transaction/transaction_manager.h"
+#include "record/rm_defs.h"
+extern std::unique_ptr<TransactionManager> txn_manager;
 class InsertExecutor : public AbstractExecutor {
-   private:
+    private:
     TabMeta tab_;                   // 表的元数据
     std::vector<Value> values_;     // 需要插入的数据
     RmFileHandle *fh_;              // 表的数据文件句柄
@@ -26,18 +32,37 @@ class InsertExecutor : public AbstractExecutor {
     Rid rid_;                       // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
     SmManager *sm_manager_;
 
-   public:
+    public:
     InsertExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<Value> values, Context *context) {
         sm_manager_ = sm_manager;
         tab_ = sm_manager_->db_.get_table(tab_name);
-        values_ = std::move(values);  // 使用移动语义避免不必要的拷贝
+        values_ = values;
         tab_name_ = tab_name;
-        if (values_.size() != tab_.cols.size()) {
+        if (values.size() != tab_.cols.size()) {
             throw InvalidValueCountError();
         }
         fh_ = sm_manager_->fhs_.at(tab_name).get();
         context_ = context;
     };
+
+    bool check_DeleteVision(Rid *rid,const RmRecord &record) {//检查是否是删除写入冲突
+        bool ret = false;
+        auto read_view = context_->txn_->GetReadView(txn_manager.get());
+        auto version_link = txn_manager->GetVersionLink(*rid);
+        auto config_record = fh_->get_record(*rid, context_); // 获取冲突的记录
+        // 没有版本链，可能是从磁盘中加载来的，没有被删除 || 版本链的最后一个记录类型不是删除 || 不是冲突记录
+        if(!version_link || !version_link->last_is_deleted_ || strncmp(config_record->data, record.data, config_record->size) != 0){
+            return ret;
+        }
+        //如果确实是冲突删除的记录，检查是否可见
+        ret = true;
+        if (!read_view->IsVisible(version_link->last_txn_id_)) { // 如果不可见，直接throw异常
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), 
+                                                    AbortReason::DEADLOCK_PREVENTION);
+        }
+        // 如果可见，没有必要增加新纪录
+        return ret;
+    }
 
     std::unique_ptr<RmRecord> Next() override {
         std::cout << "[DEBUG] InsertExecutor::Next() called for table: " << tab_name_ << std::endl;

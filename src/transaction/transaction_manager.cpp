@@ -1,17 +1,21 @@
 /* Copyright (c) 2023 Renmin University of China
 RMDB is licensed under Mulan PSL v2.
-You can use this software according to the terms and conditions of the Mulan PSL
-v2. You may obtain a copy of Mulan PSL v2 at:
+You can use this software according to the terms and conditions of the Mulan PSL v2.
+You may obtain a copy of Mulan PSL v2 at:
         http://license.coscl.org.cn/MulanPSL2
 THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
 EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
-MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "transaction_manager.h"
-#include "record/rm_file_handle.h"
-#include "recovery/log_manager.h"
-#include "system/sm_manager.h"
+#include "../record/rm_file_handle.h"
+#include "../system/sm_manager.h"
+#include "system/sm_meta.h"
+#include "transaction.h"
+#include "txn_defs.h"
+#include <iostream>
+#include <mutex>
 
 std::unordered_map<txn_id_t, Transaction *> TransactionManager::txn_map = {};
 
@@ -56,12 +60,10 @@ Transaction *TransactionManager::begin(Transaction *txn,
   txn->SetReadView(read_view);
   
   // 5. 记录 BEGIN 日志
-  if (log_manager != nullptr) {
-    BeginLogRecord log_record(txn->get_transaction_id());
-    log_record.prev_lsn_ = txn->get_prev_lsn();
-    lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
-    txn->set_prev_lsn(lsn);
-  }
+  BeginLogRecord log_record(txn->get_transaction_id());
+  log_record.prev_lsn_ = txn->get_prev_lsn();
+  lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
+  txn->set_prev_lsn(lsn);
   
   return txn;
 }
@@ -72,78 +74,78 @@ Transaction *TransactionManager::begin(Transaction *txn,
  * @param {LogManager*} log_manager 日志管理器指针
  */
 void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
-  // Todo:
-  // 1. 如果存在未提交的写操作，提交所有的写操作
-  // 2. 释放所有锁
-  // 3. 释放事务相关资源，eg.锁集
-  // 4. 把事务日志刷入磁盘中
-  // 5. 更新事务状态
-  // 如果需要支持MVCC请在上述过程中添加代码
+    // Todo:
+    // 1. 如果存在未提交的写操作，提交所有的写操作
+    // 2. 释放所有锁
+    // 3. 释放事务相关资源，eg.锁集
+    // 4. 把事务日志刷入磁盘中
+    // 5. 更新事务状态
+    // 如果需要支持MVCC请在上述过程中添加代码
 
-  // 1. 提交前验证事务（检查写写冲突）
-  if (!ValidateTransaction(txn)) {
-    // 验证失败，回滚事务
-    abort(txn, log_manager);
-    throw TransactionAbortException(txn->get_transaction_id(), AbortReason::LOCK_ON_SHIRINKING);
-  }
+    // 1. 提交前验证事务（检查写写冲突）
+    if (!ValidateTransaction(txn)) {
+        // 验证失败，回滚事务
+        abort(txn, log_manager);
+        throw TransactionAbortException(txn->get_transaction_id(), AbortReason::LOCK_ON_SHIRINKING);
+    }
 
-  // 2. MVCC: 分配提交时间戳
-  assign_commit_timestamp(txn);
-  
-  // 3. MVCC: 更新所有撤销日志的时间戳
-  size_t undo_log_num = txn->GetUndoLogNum();
-  for (size_t i = 0; i < undo_log_num; i++) {
-    auto undo_log = txn->GetUndoLog(i);
-    undo_log.ts_ = txn->get_commit_ts();
-    txn->ModifyUndoLog(i, undo_log);
-  }
-  
-  // 4. MVCC: 标记所有版本为已提交状态
-  auto write_set = txn->get_write_set();
-  for (auto* write_record : *write_set) {
-    MarkVersionCommitted(write_record->GetRid(), txn->get_transaction_id());
-  }
-  
-  // 5. 设置事务状态为 COMMITTED
-  txn->set_state(TransactionState::COMMITTED);
-  
-  // 6. 记录 COMMIT 日志
-  if (log_manager != nullptr) {
+    // 2. MVCC: 分配提交时间戳
+    assign_commit_timestamp(txn);
+    
+    // 3. MVCC: 更新所有撤销日志的时间戳
+    size_t undo_log_num = txn->GetUndoLogNum();
+    for (size_t i = 0; i < undo_log_num; i++) {
+        auto undo_log = txn->GetUndoLog(i);
+        undo_log.ts_ = txn->get_commit_ts();
+        txn->ModifyUndoLog(i, undo_log);
+    }
+    
+    // 4. MVCC: 标记所有版本为已提交状态
+    auto write_set = txn->get_write_set();
+    for (auto* write_record : *write_set) {
+        MarkVersionCommitted(write_record->GetRid(), txn->get_transaction_id());
+    }
+    
+    // 5. 设置事务状态为 COMMITTED
+    txn->set_state(TransactionState::COMMITTED);
+    
+    // 6. 记录 COMMIT 日志
     CommitLogRecord commit_log(txn->get_transaction_id());
     lsn_t lsn = log_manager->add_log_to_buffer(&commit_log);
     txn->set_prev_lsn(lsn);
-  }
-  
-  // 7. 释放所有锁
-  auto lock_set = txn->get_lock_set();
-  std::unordered_set<LockDataId> lock_set_copy = *lock_set;
-  for (auto &lock_data_id : lock_set_copy) {
-    lock_manager_->unlock(txn, lock_data_id);
-  }
-  lock_set->clear();
-  
-  // 8. 从活跃事务中注销
-  UnregisterActiveTransaction(txn->get_transaction_id());
-  
-  // 9. 清理 ReadView
-  txn->ClearReadView();
-  
-  // 10. 清理 write_set
-  for (auto *write_record : *write_set) {
-    delete write_record;
-  }
-  write_set->clear();
-  
-  // 11. 日志刷入磁盘
-  if (log_manager != nullptr) {
+    
+    // 7. 释放所有锁
+    auto lock_set = txn->get_lock_set();
+    std::unordered_set<LockDataId> lock_set_copy = *lock_set;
+    for (auto &lock_data_id : lock_set_copy) {
+        lock_manager_->unlock(txn, lock_data_id);
+    }
+    lock_set->clear();
+    
+    // 8. 从活跃事务中注销
+    UnregisterActiveTransaction(txn->get_transaction_id());
+    
+    // 9. 清理 ReadView
+    txn->ClearReadView();
+    
+    // 10. 根据undo log类型进行差异化处理
+    cleanup_transaction_on_commit(txn);
+    
+    // 11. 清理 write_set
+    for (auto *write_record : *write_set) {
+        delete write_record;
+    }
+    write_set->clear();
+    
+    // 12. 日志刷入磁盘
     log_manager->flush_log_to_disk();
-  }
-  
-  // 12. 触发垃圾回收
-  committed_txn_count_++;
-  if (committed_txn_count_ % GC_THRESHOLD == 0) {
-    GarbageCollection();
-  }
+    
+    // 13. 触发定期清理检查
+    committed_txn_count_++;
+    if (committed_txn_count_ % CLEANUP_CHECK_INTERVAL == 0) {
+        // 触发清理操作
+        perform_purge_operations();
+    }
 }
 
 /**
@@ -152,171 +154,147 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
  * @param {LogManager} *log_manager 日志管理器指针
  */
 void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
-  // Todo:
-  // 1. 回滚所有写操作
-  // 2. 释放所有锁
-  // 3. 清空事务相关资源，eg.锁集
-  // 4. 把事务日志刷入磁盘中
-  // 5. 更新事务状态
-  // 如果需要支持MVCC请在上述过程中添加代码
+    // Todo:
+    // 1. 回滚所有写操作
+    // 2. 释放所有锁
+    // 3. 清空事务相关资源，eg.锁集
+    // 4. 把事务日志刷入磁盘中
+    // 5. 更新事务状态
+    // 如果需要支持MVCC请在上述过程中添加代码
 
-  // 1. 设置事务状态为 ABORTED
-  txn->set_state(TransactionState::ABORTED);
-  
-  // 2. MVCC: 从水位线跟踪中移除事务
-  if (txn->get_read_ts() != 0) {  // 检查是否已分配读时间戳
-    running_txns_.RemoveTxn(txn->get_read_ts());
-  }
-  
-  // 3. MVCC: 清理已回滚的版本
-  auto write_set = txn->get_write_set();
-  for (auto *write_record : *write_set) {
-    if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
-        write_record->GetWriteType() == WType::DELETE_TUPLE) {
-      CleanupAbortedVersion(write_record->GetRid(), txn->get_transaction_id());
+    // 1. 设置事务状态为 ABORTED
+    txn->set_state(TransactionState::ABORTED);
+    
+    // 2. MVCC: 从水位线跟踪中移除事务
+    if (txn->get_read_ts() != 0) {  // 检查是否已分配读时间戳
+        running_txns_.RemoveTxn(txn->get_read_ts());
     }
-  }
-  
-  // 4. 回滚所有写操作
-  for (auto i = write_set->rbegin(); i != write_set->rend(); i++) {
-    WriteRecord *write_record = *i;
-    auto &tab_name = write_record->GetTableName();
-    auto &rid = write_record->GetRid();
-    auto type = write_record->GetWriteType();
-
-    // 获取表的文件句柄
-    auto &fh = sm_manager_->fhs_[tab_name];
-    auto &tab_meta = sm_manager_->db_.get_table(tab_name);
-
-    switch (type) {
-    case WType::INSERT_TUPLE: {
-      // 回滚插入：删除记录和索引项
-      auto insert_record = fh->get_record(rid, nullptr);
-      
-      // 删除索引项
-      for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
-        auto &index = tab_meta.indexes[idx];
-        auto index_handle =
-            sm_manager_->ihs_
-                .at(sm_manager_->get_ix_manager()->get_index_name(tab_name,
-                                                                  index.cols))
-                .get();
-        char *key = new char[index.col_tot_len];
-        int offset = 0;
-        for (int j = 0; j < index.col_num; ++j) {
-          memcpy(key + offset, insert_record->data + index.cols[j].offset,
-                 index.cols[j].len);
-          offset += index.cols[j].len;
+    
+    // 3. MVCC: 清理已回滚的版本
+    auto write_set = txn->get_write_set();
+    for (auto *write_record : *write_set) {
+        if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
+            write_record->GetWriteType() == WType::DELETE_TUPLE) {
+            CleanupAbortedVersion(write_record->GetRid(), txn->get_transaction_id());
         }
-        index_handle->delete_entry(key, txn);
-        delete[] key;
-      }
-      // 删除记录
-      fh->delete_record(rid, nullptr);
-      break;
     }
-    case WType::DELETE_TUPLE: {
-      // 回滚删除：重新插入记录和索引项
-      fh->insert_record(rid, write_record->GetRecord().data);
-      
-      // 重新插入索引项
-      for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
-        auto &index = tab_meta.indexes[idx];
-        auto index_handle =
-            sm_manager_->ihs_
-                .at(sm_manager_->get_ix_manager()->get_index_name(tab_name,
-                                                                  index.cols))
-                .get();
-        char *key = new char[index.col_tot_len];
-        int offset = 0;
-        for (int j = 0; j < index.col_num; ++j) {
-          memcpy(key + offset,
-                 write_record->GetRecord().data + index.cols[j].offset,
-                 index.cols[j].len);
-          offset += index.cols[j].len;
+    
+    // 4. 回滚所有写操作
+    for (auto i = write_set->rbegin(); i != write_set->rend(); i++) {
+        WriteRecord *write_record = *i;
+        auto &tab_name = write_record->GetTableName();
+        auto &rid = write_record->GetRid();
+        auto type = write_record->GetWriteType();
+
+        // 获取表的文件句柄
+        auto &fh = sm_manager_->fhs_[tab_name];
+        auto &tab_meta = sm_manager_->db_.get_table(tab_name);
+
+        switch (type) {
+        case WType::INSERT_TUPLE: {
+            // 回滚插入：删除记录和索引项
+            auto insert_record = fh->get_record(rid, nullptr);
+            
+            // 删除索引项
+            for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
+                auto &index = tab_meta.indexes[idx];
+                auto index_handle =
+                    sm_manager_->ihs_
+                        .at(sm_manager_->get_ix_manager()->get_index_name(tab_name,
+                                                                          index.cols))
+                        .get();
+                char *key = new char[index.col_tot_len];
+                int offset = 0;
+                for (int j = 0; j < index.col_num; ++j) {
+                    memcpy(key + offset, insert_record->data + index.cols[j].offset,
+                           index.cols[j].len);
+                    offset += index.cols[j].len;
+                }
+                index_handle->delete_entry(key, txn);
+                delete[] key;
+            }
+            // 删除记录
+            fh->delete_record(rid, nullptr);
+            break;
         }
-        index_handle->insert_entry(key, rid, txn);
-        delete[] key;
-      }
-      break;
-    }
-    case WType::UPDATE_TUPLE: {
-      // 回滚更新：恢复原来的记录
-      auto update_current_record = fh->get_record(rid, nullptr);
-
-      // 更新索引：删除当前记录的索引项，插入原始记录的索引项
-      for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
-        auto &index = tab_meta.indexes[idx];
-        auto index_handle =
-            sm_manager_->ihs_
-                .at(sm_manager_->get_ix_manager()->get_index_name(tab_name,
-                                                                  index.cols))
-                .get();
-
-        // 删除当前记录的索引项
-        char *current_key = new char[index.col_tot_len];
-        int offset = 0;
-        for (int j = 0; j < index.col_num; ++j) {
-          memcpy(current_key + offset,
-                 update_current_record->data + index.cols[j].offset,
-                 index.cols[j].len);
-          offset += index.cols[j].len;
+        case WType::DELETE_TUPLE: {
+            // 回滚删除：由于在提交时才真正删除，因此回滚时无需重新插入
+            // DELETE操作在MVCC中是逻辑删除，回滚时只需清理版本链即可
+            break;
         }
-        index_handle->delete_entry(current_key, txn);
-        delete[] current_key;
+        case WType::UPDATE_TUPLE: {
+            // 回滚更新：恢复数据记录并更新索引以恢复旧键
+            auto update_current_record = fh->get_record(rid, nullptr);
 
-        // 插入原始记录的索引项
-        char *original_key = new char[index.col_tot_len];
-        offset = 0;
-        for (int j = 0; j < index.col_num; ++j) {
-          memcpy(original_key + offset,
-                 write_record->GetRecord().data + index.cols[j].offset,
-                 index.cols[j].len);
-          offset += index.cols[j].len;
+            // 更新索引：删除当前记录的索引项，插入原始记录的索引项
+            for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
+                auto &index = tab_meta.indexes[idx];
+                auto index_handle =
+                    sm_manager_->ihs_
+                        .at(sm_manager_->get_ix_manager()->get_index_name(tab_name,
+                                                                          index.cols))
+                        .get();
+
+                // 删除当前记录的索引项
+                char *current_key = new char[index.col_tot_len];
+                int offset = 0;
+                for (int j = 0; j < index.col_num; ++j) {
+                    memcpy(current_key + offset,
+                           update_current_record->data + index.cols[j].offset,
+                           index.cols[j].len);
+                    offset += index.cols[j].len;
+                }
+                index_handle->delete_entry(current_key, txn);
+                delete[] current_key;
+
+                // 插入原始记录的索引项
+                char *original_key = new char[index.col_tot_len];
+                offset = 0;
+                for (int j = 0; j < index.col_num; ++j) {
+                    memcpy(original_key + offset,
+                           write_record->GetRecord().data + index.cols[j].offset,
+                           index.cols[j].len);
+                    offset += index.cols[j].len;
+                }
+                index_handle->insert_entry(original_key, rid, txn);
+                delete[] original_key;
+            }
+
+            // 恢复记录到原始状态
+            fh->update_record(rid, write_record->GetRecord().data, nullptr);
+            break;
         }
-        index_handle->insert_entry(original_key, rid, txn);
-        delete[] original_key;
-      }
-
-      // 恢复记录到原始状态
-      fh->update_record(rid, write_record->GetRecord().data, nullptr);
-      break;
+        }
     }
-    }
-  }
 
-  // 5. 记录 ABORT 日志
-  if (log_manager != nullptr) {
+    // 5. 记录 ABORT 日志
     AbortLogRecord log_record(txn->get_transaction_id());
     log_record.prev_lsn_ = txn->get_prev_lsn();
     lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
     txn->set_prev_lsn(lsn);
-  }
-  
-  // 6. 释放所有锁
-  auto lock_set = txn->get_lock_set();
-  auto lock_set_copy = *lock_set;
-  for (auto &lock_data_id : lock_set_copy) {
-    lock_manager_->unlock(txn, lock_data_id);
-  }
-  lock_set->clear();
+    
+    // 6. 释放所有锁
+    auto lock_set = txn->get_lock_set();
+    auto lock_set_copy = *lock_set;
+    for (auto &lock_data_id : lock_set_copy) {
+        lock_manager_->unlock(txn, lock_data_id);
+    }
+    lock_set->clear();
 
-  // 7. 从活跃事务中注销
-  UnregisterActiveTransaction(txn->get_transaction_id());
+    // 7. 从活跃事务中注销
+    UnregisterActiveTransaction(txn->get_transaction_id());
 
-  // 8. 清理 ReadView
-  txn->ClearReadView();
+    // 8. 清理 ReadView
+    txn->ClearReadView();
+    
+    // 9. 清理 write_set
+    for (auto *write_record : *write_set) {
+        delete write_record;
+    }
+    write_set->clear();
 
-  // 9. 清理 write_set
-  for (auto *write_record : *write_set) {
-    delete write_record;
-  }
-  write_set->clear();
-
-  // 10. 日志刷入磁盘
-  if (log_manager != nullptr) {
+    // 11. 日志刷入磁盘
     log_manager->flush_log_to_disk();
-  }
 }
 
 // MVCC相关方法实现
@@ -863,4 +841,209 @@ bool TransactionManager::ValidateTransaction(Transaction* txn) {
 auto TransactionManager::IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool {
   // 比较提交时间戳和读时间戳
   return tuple_ts > txn->get_start_ts();
+}
+
+/**
+ * @brief 事务提交时的清理操作
+ * @param txn 事务指针
+ */
+void TransactionManager::cleanup_transaction_on_commit(Transaction* txn) {
+  // 根据事务的写操作类型进行分类清理
+  auto write_set = txn->get_write_set();
+  bool has_update_or_delete = false;
+  
+  for (auto* write_record : *write_set) {
+    if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
+        write_record->GetWriteType() == WType::DELETE_TUPLE) {
+      has_update_or_delete = true;
+      break;
+    }
+  }
+  
+  if (has_update_or_delete) {
+    // 有UPDATE/DELETE操作，需要延迟清理
+    mark_transaction_for_delayed_cleanup(txn->get_transaction_id());
+  } else {
+    // 只有INSERT操作，可以立即清理
+    mark_transaction_for_immediate_cleanup(txn->get_transaction_id());
+  }
+}
+
+/**
+ * @brief 标记事务为立即清理
+ * @param txn_id 事务ID
+ */
+void TransactionManager::mark_transaction_for_immediate_cleanup(txn_id_t txn_id) {
+  std::lock_guard<std::mutex> lock(cleanup_mutex_);
+  immediate_cleanup_txns_.insert(txn_id);
+}
+
+/**
+ * @brief 标记事务为延迟清理
+ * @param txn_id 事务ID
+ */
+void TransactionManager::mark_transaction_for_delayed_cleanup(txn_id_t txn_id) {
+  std::lock_guard<std::mutex> lock(cleanup_mutex_);
+  delayed_cleanup_txns_.insert(txn_id);
+}
+
+/**
+ * @brief 执行清理操作
+ */
+void TransactionManager::perform_purge_operations() {
+  auto watermark = GetWatermark();
+  
+  std::set<txn_id_t> immediate_copy, delayed_copy;
+  {
+    std::lock_guard<std::mutex> lock(cleanup_mutex_);
+    immediate_copy = immediate_cleanup_txns_;
+    delayed_copy = delayed_cleanup_txns_;
+  }
+  
+  // 清理立即清理事务
+  for (auto txn_id : immediate_copy) {
+    if (cleanup_transaction_completely(txn_id, watermark, true)) {
+      std::lock_guard<std::mutex> lock(cleanup_mutex_);
+      immediate_cleanup_txns_.erase(txn_id);
+    }
+  }
+  
+  // 清理延迟清理事务
+  for (auto txn_id : delayed_copy) {
+    if (cleanup_transaction_completely(txn_id, watermark, false)) {
+      std::lock_guard<std::mutex> lock(cleanup_mutex_);
+      delayed_cleanup_txns_.erase(txn_id);
+    }
+  }
+}
+
+/**
+ * @brief 完整清理事务
+ * @param txn_id 事务ID
+ * @param watermark 水位线时间戳
+ * @param is_immediate 是否为立即清理
+ * @return bool 是否成功清理
+ */
+bool TransactionManager::cleanup_transaction_completely(txn_id_t txn_id, timestamp_t watermark, bool is_immediate) {
+  std::lock_guard<std::mutex> lock(latch_);
+  
+  auto it = txn_map.find(txn_id);
+  if (it == txn_map.end()) {
+    return true; // 事务已被清理
+  }
+  
+  Transaction* txn = it->second;
+  if (txn->get_state() != TransactionState::COMMITTED) {
+    return false; // 事务未提交，不能清理
+  }
+  
+  if (txn->get_commit_ts() >= watermark) {
+    return false; // 提交时间戳大于等于水位线，不能清理
+  }
+  
+  // 执行清理操作
+  cleanup_transaction_version_references(txn_id, watermark, is_immediate);
+  cleanup_transaction_memory(txn, watermark, is_immediate);
+  
+  if (is_immediate) {
+    perform_transaction_physical_deletes(txn, watermark);
+  }
+  
+  cleanup_transaction_object(txn_id, txn);
+  
+  return true;
+}
+
+/**
+ * @brief 清理事务的版本链引用
+ * @param txn_id 事务ID
+ * @param watermark 水位线时间戳
+ * @param is_immediate 是否为立即清理
+ */
+void TransactionManager::cleanup_transaction_version_references(txn_id_t txn_id, timestamp_t watermark, bool is_immediate) {
+  // 实现版本链引用清理逻辑
+}
+
+/**
+ * @brief 清理事务的undo logs内存
+ * @param txn 事务指针
+ * @param watermark 水位线时间戳
+ * @param is_immediate 是否为立即清理
+ */
+void TransactionManager::cleanup_transaction_memory(Transaction* txn, timestamp_t watermark, bool is_immediate) {
+  // 清理undo logs
+  txn->GetUndoLogs().clear();
+}
+
+/**
+ * @brief 执行事务相关的物理删除操作
+ * @param txn 事务指针
+ * @param watermark 水位线时间戳
+ */
+void TransactionManager::perform_transaction_physical_deletes(Transaction* txn, timestamp_t watermark) {
+  auto write_set = txn->get_write_set();
+  
+  for (auto* write_record : *write_set) {
+    if (write_record->GetWriteType() == WType::DELETE_TUPLE) {
+      perform_physical_delete_for_record(write_record);
+    }
+  }
+}
+
+/**
+ * @brief 为单个记录执行物理删除
+ * @param write_record 删除操作的写记录
+ */
+void TransactionManager::perform_physical_delete_for_record(WriteRecord* write_record) {
+  // 实现物理删除逻辑
+}
+
+/**
+ * @brief 清理事务对象和管理数据结构
+ * @param txn_id 事务ID
+ * @param txn 事务指针
+ */
+void TransactionManager::cleanup_transaction_object(txn_id_t txn_id, Transaction* txn) {
+  delete txn;
+  txn_map.erase(txn_id);
+}
+
+/**
+ * @brief 启动清理线程
+ */
+void TransactionManager::start_purge_thread() {
+  purge_running_ = true;
+  purge_thread_ = std::thread(&TransactionManager::purge_worker, this);
+}
+
+/**
+ * @brief 停止清理线程
+ */
+void TransactionManager::stop_purge_thread() {
+  {
+    std::lock_guard<std::mutex> lock(purge_mutex_);
+    purge_running_ = false;
+  }
+  purge_cv_.notify_all();
+  
+  if (purge_thread_.joinable()) {
+    purge_thread_.join();
+  }
+}
+
+/**
+ * @brief 清理工作线程
+ */
+void TransactionManager::purge_worker() {
+  while (purge_running_) {
+    std::unique_lock<std::mutex> lock(purge_mutex_);
+    purge_cv_.wait_for(lock, std::chrono::seconds(PURGE_INTERVAL_SECONDS));
+    
+    if (!purge_running_) {
+      break;
+    }
+    
+    lock.unlock();
+    perform_purge_operations();
+  }
 }
