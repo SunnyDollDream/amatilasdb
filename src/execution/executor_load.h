@@ -7,20 +7,29 @@
 #include "system/sm.h"
 #include <fstream>
 #include <sstream>
+#include <thread>
+#include <queue>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
 
 class LoadExecutor : public AbstractExecutor {
 private:
-    TabMeta tab_;                   // 表的元数据
-    std::string tab_name_;          // 表名称
-    std::string file_name_;         // 数据文件名
-    RmFileHandle *fh_;              // 表的数据文件句柄
+    TabMeta tab_;
+    std::string tab_name_;
+    std::string file_name_;
+    RmFileHandle *fh_;
     SmManager *sm_manager_;
-    std::vector<std::vector<Value>> data_rows_;  // 从文件读取的数据行
-    size_t current_row_;            // 当前处理的行索引
-    Rid rid_;                       // 插入的位置
-
+    std::vector<std::vector<Value>> data_rows_;
+    size_t current_row_;
+    Rid rid_;
+    
+    // 多线程读取相关成员
+    static const int DEFAULT_THREAD_COUNT = 8;
+    int thread_count_;
+    
 public:
-    LoadExecutor(SmManager *sm_manager, const std::string &tab_name, const std::string &file_name, Context *context) {
+    LoadExecutor(SmManager *sm_manager, const std::string &tab_name, const std::string &file_name, Context *context, int thread_count = DEFAULT_THREAD_COUNT) {
         sm_manager_ = sm_manager;
         tab_name_ = tab_name;
         file_name_ = file_name;
@@ -28,13 +37,16 @@ public:
         fh_ = sm_manager_->fhs_.at(tab_name).get();
         context_ = context;
         current_row_ = 0;
+        thread_count_ = thread_count;
         
-        // 读取CSV文件数据
-        load_data_from_file();
+        // 多线程读取CSV文件数据
+        load_data_from_file_multithread();
     }
 
-    void load_data_from_file();
+    void load_data_from_file_multithread();
+    void load_data_from_file();  // 保留原有单线程方法作为备选
     Value parse_value(const std::string &str, ColType type);
+    std::vector<Value> parse_line(const std::string &line);
     
     void beginTuple() override;
     void nextTuple() override;

@@ -296,7 +296,7 @@ void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec){
         }
     } else {
         // 其他executor只需要调用Next()
-    exec->Next();
+        exec->Next();
     }
 }
 
