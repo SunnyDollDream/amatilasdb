@@ -67,7 +67,7 @@
 
 
 /* First part of user prologue.  */
-#line 1 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 1 "/root/db2025-amatilasdb/src/parser/yacc.y"
 
 #include "ast.h"
 #include "yacc.tab.h"
@@ -82,7 +82,7 @@ void yyerror(YYLTYPE *locp, const char* s) {
 
 using namespace ast;
 
-#line 86 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 86 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
 
 # ifndef YY_CAST
 #  ifdef __cplusplus
@@ -1739,679 +1739,679 @@ yyreduce:
   switch (yyn)
     {
   case 2: /* start: stmt ';'  */
-#line 81 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 81 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         parse_tree = (yyvsp[-1].sv_node);
         YYACCEPT;
     }
-#line 1748 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1748 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 3: /* start: SET OUTPUT_FILE OFF  */
-#line 87 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 87 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         auto knob_type = OutputFile;
         parse_tree = std::make_shared<SetStmt>(knob_type, false);
         YYACCEPT;
     }
-#line 1758 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1758 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 4: /* start: HELP  */
-#line 94 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 94 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         parse_tree = std::make_shared<Help>();
         YYACCEPT;
     }
-#line 1767 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1767 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 5: /* start: EXIT  */
-#line 99 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 99 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         parse_tree = nullptr;
         YYACCEPT;
     }
-#line 1776 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1776 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 6: /* start: T_EOF  */
-#line 104 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 104 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         parse_tree = nullptr;
         YYACCEPT;
     }
-#line 1785 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1785 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 12: /* txnStmt: TXN_BEGIN  */
-#line 120 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 120 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnBegin>();
     }
-#line 1793 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1793 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 13: /* txnStmt: TXN_COMMIT  */
-#line 124 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 124 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnCommit>();
     }
-#line 1801 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1801 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 14: /* txnStmt: TXN_ABORT  */
-#line 128 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 128 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnAbort>();
     }
-#line 1809 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1809 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 15: /* txnStmt: TXN_ROLLBACK  */
-#line 132 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 132 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnRollback>();
     }
-#line 1817 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1817 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 16: /* txnStmt: CREATE STATIC_CHECKPOINT  */
-#line 136 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 136 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<CreateCheckpoint>();
     }
-#line 1825 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1825 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 17: /* dbStmt: SHOW TABLES  */
-#line 143 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 143 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<ShowTables>();
     }
-#line 1833 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1833 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 18: /* setStmt: SET set_knob_type '=' VALUE_BOOL  */
-#line 150 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 150 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<SetStmt>((yyvsp[-2].sv_setKnobType), (yyvsp[0].sv_bool));
     }
-#line 1841 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1841 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 19: /* setStmt: SET OUTPUT_FILE OFF  */
-#line 155 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 155 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         auto knob_type = OutputFile;
         (yyval.sv_node) = std::make_shared<SetStmt>(knob_type, false);
     }
-#line 1850 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1850 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 20: /* ddl: CREATE TABLE tbName '(' fieldList ')'  */
-#line 163 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 163 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<CreateTable>((yyvsp[-3].sv_str), (yyvsp[-1].sv_fields));
     }
-#line 1858 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1858 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 21: /* ddl: DROP TABLE tbName  */
-#line 167 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 167 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DropTable>((yyvsp[0].sv_str));
     }
-#line 1866 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1866 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 22: /* ddl: DESC_ORDER tbName  */
-#line 171 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 171 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DescTable>((yyvsp[0].sv_str));
     }
-#line 1874 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1874 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 23: /* ddl: CREATE INDEX tbName '(' colNameList ')'  */
-#line 175 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 175 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<CreateIndex>((yyvsp[-3].sv_str), (yyvsp[-1].sv_strs));
     }
-#line 1882 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1882 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 24: /* ddl: DROP INDEX tbName '(' colNameList ')'  */
-#line 179 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 179 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DropIndex>((yyvsp[-3].sv_str), (yyvsp[-1].sv_strs));
     }
-#line 1890 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1890 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 25: /* ddl: SHOW INDEX FROM tbName  */
-#line 183 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 183 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<ShowIndex>((yyvsp[0].sv_str));
     }
-#line 1898 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1898 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 26: /* dml: INSERT INTO tbName VALUES '(' valueList ')'  */
-#line 190 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 190 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<InsertStmt>((yyvsp[-4].sv_str), (yyvsp[-1].sv_vals));
     }
-#line 1906 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1906 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 27: /* dml: DELETE FROM tbName optWhereClause  */
-#line 194 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 194 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DeleteStmt>((yyvsp[-1].sv_str), (yyvsp[0].sv_conds));
     }
-#line 1914 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1914 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 28: /* dml: UPDATE tbName SET setClauses optWhereClause  */
-#line 198 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 198 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<UpdateStmt>((yyvsp[-3].sv_str), (yyvsp[-1].sv_set_clauses), (yyvsp[0].sv_conds));
     }
-#line 1922 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1922 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 29: /* dml: LOAD VALUE_STRING INTO tbName  */
-#line 202 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 202 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<LoadStmt>((yyvsp[-2].sv_str), (yyvsp[0].sv_str));
     }
-#line 1930 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1930 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 30: /* dml: SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause opt_limit_clause  */
-#line 206 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 206 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         auto select_stmt = std::make_shared<SelectStmt>((yyvsp[-7].sv_cols), (yyvsp[-5].sv_table_list).tables, (yyvsp[-4].sv_conds), (yyvsp[-3].sv_group_by_Clause), (yyvsp[-2].sv_having_clause), (yyvsp[-1].sv_orderby), (yyvsp[0].sv_int));
         select_stmt->jointree = (yyvsp[-5].sv_table_list).joins;
         select_stmt->table_aliases = (yyvsp[-5].sv_table_list).table_aliases;
         (yyval.sv_node) = select_stmt;
     }
-#line 1941 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1941 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 31: /* dml: EXPLAIN SELECT selector FROM tableList optWhereClause optGroupClause optHavingClause opt_order_clause opt_limit_clause  */
-#line 213 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 213 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         auto select_stmt = std::make_shared<SelectStmt>((yyvsp[-7].sv_cols), (yyvsp[-5].sv_table_list).tables, (yyvsp[-4].sv_conds), (yyvsp[-3].sv_group_by_Clause), (yyvsp[-2].sv_having_clause), (yyvsp[-1].sv_orderby), (yyvsp[0].sv_int));
         select_stmt->jointree = (yyvsp[-5].sv_table_list).joins;
         select_stmt->table_aliases = (yyvsp[-5].sv_table_list).table_aliases;
         (yyval.sv_node) = std::make_shared<ExplainStmt>(select_stmt);
     }
-#line 1952 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1952 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 32: /* fieldList: field  */
-#line 223 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 223 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_fields) = std::vector<std::shared_ptr<Field>>{(yyvsp[0].sv_field)};
     }
-#line 1960 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1960 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 33: /* fieldList: fieldList ',' field  */
-#line 227 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 227 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_fields).push_back((yyvsp[0].sv_field));
     }
-#line 1968 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1968 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 34: /* colNameList: colName  */
-#line 234 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 234 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_strs) = std::vector<std::string>{(yyvsp[0].sv_str)};
     }
-#line 1976 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1976 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 35: /* colNameList: colNameList ',' colName  */
-#line 238 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 238 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_strs).push_back((yyvsp[0].sv_str));
     }
-#line 1984 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1984 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 36: /* field: colName type  */
-#line 245 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 245 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_field) = std::make_shared<ColDef>((yyvsp[-1].sv_str), (yyvsp[0].sv_type_len));
     }
-#line 1992 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 1992 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 37: /* type: INT  */
-#line 252 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 252 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_type_len) = std::make_shared<TypeLen>(SV_TYPE_INT, sizeof(int));
     }
-#line 2000 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2000 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 38: /* type: CHAR '(' VALUE_INT ')'  */
-#line 256 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 256 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_type_len) = std::make_shared<TypeLen>(SV_TYPE_STRING, (yyvsp[-1].sv_int));
     }
-#line 2008 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2008 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 39: /* type: FLOAT  */
-#line 260 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 260 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_type_len) = std::make_shared<TypeLen>(SV_TYPE_FLOAT, sizeof(float));
     }
-#line 2016 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2016 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 40: /* valueList: value  */
-#line 267 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 267 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_vals) = std::vector<std::shared_ptr<Value>>{(yyvsp[0].sv_val)};
     }
-#line 2024 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2024 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 41: /* valueList: valueList ',' value  */
-#line 271 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 271 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_vals).push_back((yyvsp[0].sv_val));
     }
-#line 2032 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2032 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 42: /* value: VALUE_INT  */
-#line 278 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 278 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<IntLit>((yyvsp[0].sv_int));
     }
-#line 2040 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2040 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 43: /* value: VALUE_FLOAT  */
-#line 282 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 282 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<FloatLit>((yyvsp[0].sv_float));
     }
-#line 2048 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2048 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 44: /* value: VALUE_STRING  */
-#line 286 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 286 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<StringLit>((yyvsp[0].sv_str));
     }
-#line 2056 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2056 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 45: /* value: VALUE_BOOL  */
-#line 290 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 290 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<BoolLit>((yyvsp[0].sv_bool));
     }
-#line 2064 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2064 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 46: /* value: '-' VALUE_INT  */
-#line 296 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 296 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<IntLit>(-(yyvsp[0].sv_int));
     }
-#line 2072 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2072 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 47: /* value: '-' VALUE_FLOAT  */
-#line 300 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 300 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<FloatLit>(-(yyvsp[0].sv_float));
     }
-#line 2080 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2080 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 48: /* condition: col op expr  */
-#line 308 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 308 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cond) = std::make_shared<BinaryExpr>((yyvsp[-2].sv_col), (yyvsp[-1].sv_comp_op), (yyvsp[0].sv_expr));
     }
-#line 2088 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2088 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 49: /* condition: expr op expr  */
-#line 312 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 312 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cond) = std::make_shared<BinaryExpr>((yyvsp[-2].sv_expr), (yyvsp[-1].sv_comp_op), (yyvsp[0].sv_expr));
     }
-#line 2096 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2096 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 50: /* optGroupClause: %empty  */
-#line 318 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 318 "/root/db2025-amatilasdb/src/parser/yacc.y"
                   { (yyval.sv_group_by_Clause) = nullptr; }
-#line 2102 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2102 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 51: /* optGroupClause: GROUP BY GroupColList  */
-#line 321 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 321 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
        (yyval.sv_group_by_Clause) = std::make_shared<GroupByClause>((yyvsp[0].sv_cols));
     }
-#line 2110 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2110 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 52: /* GroupColList: col  */
-#line 328 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 328 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>{(yyvsp[0].sv_col)};
     }
-#line 2118 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2118 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 53: /* GroupColList: GroupColList ',' col  */
-#line 332 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 332 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cols).push_back((yyvsp[0].sv_col));
     }
-#line 2126 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2126 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 54: /* optHavingClause: %empty  */
-#line 338 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 338 "/root/db2025-amatilasdb/src/parser/yacc.y"
                   { (yyval.sv_having_clause) = nullptr; }
-#line 2132 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2132 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 55: /* optHavingClause: HAVING havingConditions  */
-#line 341 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 341 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_having_clause) = std::make_shared<HavingClause>((yyvsp[0].sv_conds));
     }
-#line 2140 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2140 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 56: /* havingConditions: condition  */
-#line 348 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 348 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_conds) = std::vector<std::shared_ptr<BinaryExpr>>{(yyvsp[0].sv_cond)};
     }
-#line 2148 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2148 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 57: /* havingConditions: havingConditions AND condition  */
-#line 353 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 353 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_conds).push_back((yyvsp[0].sv_cond));
     }
-#line 2156 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2156 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 58: /* optWhereClause: %empty  */
-#line 359 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 359 "/root/db2025-amatilasdb/src/parser/yacc.y"
                       { /* ignore*/ }
-#line 2162 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2162 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 59: /* optWhereClause: WHERE whereClause  */
-#line 361 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 361 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_conds) = (yyvsp[0].sv_conds);
     }
-#line 2170 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2170 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 60: /* whereClause: condition  */
-#line 368 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 368 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_conds) = std::vector<std::shared_ptr<BinaryExpr>>{(yyvsp[0].sv_cond)};
     }
-#line 2178 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2178 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 61: /* whereClause: whereClause AND condition  */
-#line 372 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 372 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_conds).push_back((yyvsp[0].sv_cond));
     }
-#line 2186 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2186 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 62: /* col: tbName '.' colName  */
-#line 379 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 379 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>((yyvsp[-2].sv_str), (yyvsp[0].sv_str));
     }
-#line 2194 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2194 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 63: /* col: colName  */
-#line 383 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 383 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[0].sv_str));
     }
-#line 2202 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2202 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 64: /* col: agg_type '(' colName ')'  */
-#line 387 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 387 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[-1].sv_str), (yyvsp[-3].sv_agg_type));
     }
-#line 2210 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2210 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 65: /* col: agg_type '(' tbName '.' colName ')'  */
-#line 391 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 391 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[-1].sv_str), (yyvsp[-5].sv_agg_type));
     }
-#line 2218 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2218 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 66: /* col: agg_type '(' '*' ')'  */
-#line 395 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 395 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", "*", (yyvsp[-3].sv_agg_type));
     }
-#line 2226 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2226 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 67: /* col: tbName '.' colName AS colName  */
-#line 399 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 399 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>((yyvsp[-4].sv_str), (yyvsp[-2].sv_str), (yyvsp[0].sv_str));
     }
-#line 2234 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2234 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 68: /* col: colName AS colName  */
-#line 403 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 403 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[-2].sv_str), (yyvsp[0].sv_str));
     }
-#line 2242 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2242 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 69: /* col: agg_type '(' colName ')' AS colName  */
-#line 407 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 407 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[-3].sv_str), (yyvsp[-5].sv_agg_type), (yyvsp[0].sv_str));
     }
-#line 2250 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2250 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 70: /* col: agg_type '(' tbName '.' colName ')' AS colName  */
-#line 411 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 411 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>((yyvsp[-5].sv_str), (yyvsp[-3].sv_str), (yyvsp[-7].sv_agg_type), (yyvsp[0].sv_str));
     }
-#line 2258 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2258 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 71: /* col: agg_type '(' '*' ')' AS colName  */
-#line 415 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 415 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", "*", (yyvsp[-5].sv_agg_type), (yyvsp[0].sv_str));
     }
-#line 2266 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2266 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 72: /* agg_type: SUM  */
-#line 423 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 423 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_agg_type) = AggFuncType::SUM;
     }
-#line 2274 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2274 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 73: /* agg_type: COUNT  */
-#line 427 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 427 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_agg_type) = AggFuncType::COUNT;
     }
-#line 2282 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2282 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 74: /* agg_type: MIN  */
-#line 431 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 431 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_agg_type) = AggFuncType::MIN;
     }
-#line 2290 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2290 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 75: /* agg_type: MAX  */
-#line 435 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 435 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_agg_type) = AggFuncType::MAX;
     }
-#line 2298 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2298 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 76: /* agg_type: AVG  */
-#line 439 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 439 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_agg_type) = AggFuncType::AVG;
     }
-#line 2306 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2306 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 77: /* colList: col  */
-#line 447 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 447 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>{(yyvsp[0].sv_col)};
     }
-#line 2314 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2314 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 78: /* colList: colList ',' col  */
-#line 451 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 451 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cols).push_back((yyvsp[0].sv_col));
     }
-#line 2322 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2322 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 79: /* op: '='  */
-#line 458 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 458 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_EQ;
     }
-#line 2330 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2330 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 80: /* op: '<'  */
-#line 462 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 462 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_LT;
     }
-#line 2338 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2338 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 81: /* op: '>'  */
-#line 466 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 466 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_GT;
     }
-#line 2346 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2346 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 82: /* op: NEQ  */
-#line 470 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 470 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_NE;
     }
-#line 2354 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2354 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 83: /* op: LEQ  */
-#line 474 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 474 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_LE;
     }
-#line 2362 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2362 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 84: /* op: GEQ  */
-#line 478 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 478 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_GE;
     }
-#line 2370 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2370 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 85: /* expr: value  */
-#line 485 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 485 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_expr) = std::static_pointer_cast<Expr>((yyvsp[0].sv_val));
     }
-#line 2378 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2378 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 86: /* expr: col  */
-#line 489 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 489 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_expr) = std::static_pointer_cast<Expr>((yyvsp[0].sv_col));
     }
-#line 2386 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2386 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 87: /* setClauses: setClause  */
-#line 496 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 496 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_set_clauses) = std::vector<std::shared_ptr<SetClause>>{(yyvsp[0].sv_set_clause)};
     }
-#line 2394 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2394 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 88: /* setClauses: setClauses ',' setClause  */
-#line 500 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 500 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_set_clauses).push_back((yyvsp[0].sv_set_clause));
     }
-#line 2402 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2402 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 89: /* setClause: colName '=' value  */
-#line 507 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 507 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing simple SET clause: " << (yyvsp[-2].sv_str) << " = " << std::endl;
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-2].sv_str), (yyvsp[0].sv_val));
     }
-#line 2411 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2411 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 90: /* setClause: colName '=' colName '+' value  */
-#line 512 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 512 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing addition SET clause: " << (yyvsp[-4].sv_str) << " = " << (yyvsp[-2].sv_str) << " + " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
@@ -2421,11 +2421,11 @@ yyreduce:
         }
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-4].sv_str), (yyvsp[0].sv_val), true, false, false, false);
     }
-#line 2425 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2425 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 91: /* setClause: colName '=' colName '-' value  */
-#line 522 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 522 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing subtraction SET clause: " << (yyvsp[-4].sv_str) << " = " << (yyvsp[-2].sv_str) << " - " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
@@ -2435,11 +2435,11 @@ yyreduce:
         }
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-4].sv_str), (yyvsp[0].sv_val), false, true, false, false);
     }
-#line 2439 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2439 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 92: /* setClause: colName '=' colName '*' value  */
-#line 532 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 532 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing multiplication SET clause: " << (yyvsp[-4].sv_str) << " = " << (yyvsp[-2].sv_str) << " * " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
@@ -2449,11 +2449,11 @@ yyreduce:
         }
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-4].sv_str), (yyvsp[0].sv_val), false, false, true, false);
     }
-#line 2453 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2453 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 93: /* setClause: colName '=' colName '/' value  */
-#line 542 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 542 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing division SET clause: " << (yyvsp[-4].sv_str) << " = " << (yyvsp[-2].sv_str) << " / " << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
@@ -2463,11 +2463,11 @@ yyreduce:
         }
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-4].sv_str), (yyvsp[0].sv_val), false, false, false, true);
     }
-#line 2467 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2467 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 94: /* setClause: colName '=' value '+' colName  */
-#line 554 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 554 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing commutative addition SET clause: " << (yyvsp[-4].sv_str) << " = " << " + " << (yyvsp[0].sv_str) << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
@@ -2477,11 +2477,11 @@ yyreduce:
         }
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-4].sv_str), (yyvsp[-2].sv_val), true, false, false, false);
     }
-#line 2481 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2481 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 95: /* setClause: colName '=' value '*' colName  */
-#line 564 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 564 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         std::cerr << "DEBUG: Parsing commutative multiplication SET clause: " << (yyvsp[-4].sv_str) << " = " << " * " << (yyvsp[0].sv_str) << std::endl;
         // 检查左边的列名和右边表达式中的列名是否相同
@@ -2491,58 +2491,58 @@ yyreduce:
         }
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-4].sv_str), (yyvsp[-2].sv_val), false, false, true, false);
     }
-#line 2495 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2495 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 96: /* selector: '*'  */
-#line 577 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 577 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cols) = {};
     }
-#line 2503 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2503 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 97: /* selector: colList  */
-#line 581 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 581 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_cols) = (yyvsp[0].sv_cols);
     }
-#line 2511 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2511 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 98: /* tableList: tbName  */
-#line 588 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 588 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = std::vector<std::string>{(yyvsp[0].sv_str)};
         (yyval.sv_table_list).joins = std::vector<std::shared_ptr<JoinExpr>>{};
         (yyval.sv_table_list).table_aliases = std::map<std::string, std::string>{};
     }
-#line 2521 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2521 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 99: /* tableList: tbName IDENTIFIER  */
-#line 594 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 594 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = std::vector<std::string>{(yyvsp[-1].sv_str)};
         (yyval.sv_table_list).joins = std::vector<std::shared_ptr<JoinExpr>>{};
         (yyval.sv_table_list).table_aliases = std::map<std::string, std::string>{{(yyvsp[0].sv_str), (yyvsp[-1].sv_str)}};
     }
-#line 2531 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2531 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 100: /* tableList: tableList ',' tbName  */
-#line 600 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 600 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = (yyvsp[-2].sv_table_list).tables;
         (yyval.sv_table_list).tables.push_back((yyvsp[0].sv_str));
         (yyval.sv_table_list).joins = (yyvsp[-2].sv_table_list).joins;
         (yyval.sv_table_list).table_aliases = (yyvsp[-2].sv_table_list).table_aliases;
     }
-#line 2542 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2542 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 101: /* tableList: tableList ',' tbName IDENTIFIER  */
-#line 607 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 607 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = (yyvsp[-3].sv_table_list).tables;
         (yyval.sv_table_list).tables.push_back((yyvsp[-1].sv_str));
@@ -2550,11 +2550,11 @@ yyreduce:
         (yyval.sv_table_list).table_aliases = (yyvsp[-3].sv_table_list).table_aliases;
         (yyval.sv_table_list).table_aliases[(yyvsp[0].sv_str)] = (yyvsp[-1].sv_str);
     }
-#line 2554 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2554 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 102: /* tableList: tableList JOIN tbName ON condition  */
-#line 615 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 615 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = (yyvsp[-4].sv_table_list).tables;
         (yyval.sv_table_list).tables.push_back((yyvsp[-2].sv_str));
@@ -2562,11 +2562,11 @@ yyreduce:
         (yyval.sv_table_list).joins.push_back(std::make_shared<JoinExpr>((yyvsp[-4].sv_table_list).tables.back(), (yyvsp[-2].sv_str), std::vector<std::shared_ptr<BinaryExpr>>{(yyvsp[0].sv_cond)}, INNER_JOIN));
         (yyval.sv_table_list).table_aliases = (yyvsp[-4].sv_table_list).table_aliases;
     }
-#line 2566 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2566 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 103: /* tableList: tableList JOIN tbName IDENTIFIER ON condition  */
-#line 623 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 623 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = (yyvsp[-5].sv_table_list).tables;
         (yyval.sv_table_list).tables.push_back((yyvsp[-3].sv_str));
@@ -2575,11 +2575,11 @@ yyreduce:
         (yyval.sv_table_list).table_aliases = (yyvsp[-5].sv_table_list).table_aliases;
         (yyval.sv_table_list).table_aliases[(yyvsp[-2].sv_str)] = (yyvsp[-3].sv_str);
     }
-#line 2579 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2579 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 104: /* tableList: tableList SEMI JOIN tbName ON condition  */
-#line 632 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 632 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = (yyvsp[-5].sv_table_list).tables;
         (yyval.sv_table_list).tables.push_back((yyvsp[-2].sv_str));
@@ -2587,11 +2587,11 @@ yyreduce:
         (yyval.sv_table_list).joins.push_back(std::make_shared<JoinExpr>((yyvsp[-5].sv_table_list).tables.back(), (yyvsp[-2].sv_str), std::vector<std::shared_ptr<BinaryExpr>>{(yyvsp[0].sv_cond)}, SEMI_JOIN));
         (yyval.sv_table_list).table_aliases = (yyvsp[-5].sv_table_list).table_aliases;
     }
-#line 2591 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2591 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 105: /* tableList: tableList SEMI JOIN tbName IDENTIFIER ON condition  */
-#line 640 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 640 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_table_list).tables = (yyvsp[-6].sv_table_list).tables;
         (yyval.sv_table_list).tables.push_back((yyvsp[-3].sv_str));
@@ -2600,99 +2600,99 @@ yyreduce:
         (yyval.sv_table_list).table_aliases = (yyvsp[-6].sv_table_list).table_aliases;
         (yyval.sv_table_list).table_aliases[(yyvsp[-2].sv_str)] = (yyvsp[-3].sv_str);
     }
-#line 2604 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2604 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 106: /* opt_order_clause: ORDER BY order_list  */
-#line 652 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 652 "/root/db2025-amatilasdb/src/parser/yacc.y"
     { 
         (yyval.sv_orderby) = std::make_shared<OrderBy>((yyvsp[0].sv_orderby_items)); 
     }
-#line 2612 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2612 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 107: /* opt_order_clause: %empty  */
-#line 655 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 655 "/root/db2025-amatilasdb/src/parser/yacc.y"
                       { (yyval.sv_orderby) = nullptr; }
-#line 2618 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2618 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 108: /* order_list: order_item  */
-#line 660 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 660 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_orderby_items) = std::vector<std::shared_ptr<OrderByItem>>{(yyvsp[0].sv_orderby_item)};
     }
-#line 2626 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2626 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 109: /* order_list: order_list ',' order_item  */
-#line 664 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 664 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_orderby_items).push_back((yyvsp[0].sv_orderby_item));
     }
-#line 2634 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2634 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 110: /* order_item: col opt_asc_desc  */
-#line 671 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 671 "/root/db2025-amatilasdb/src/parser/yacc.y"
     { 
         (yyval.sv_orderby_item) = std::make_shared<OrderByItem>((yyvsp[-1].sv_col), (yyvsp[0].sv_orderby_dir));
     }
-#line 2642 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2642 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 111: /* opt_asc_desc: ASC  */
-#line 677 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 677 "/root/db2025-amatilasdb/src/parser/yacc.y"
                  { (yyval.sv_orderby_dir) = OrderBy_ASC;     }
-#line 2648 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2648 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 112: /* opt_asc_desc: DESC_ORDER  */
-#line 678 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 678 "/root/db2025-amatilasdb/src/parser/yacc.y"
                   { (yyval.sv_orderby_dir) = OrderBy_DESC;    }
-#line 2654 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2654 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 113: /* opt_asc_desc: %empty  */
-#line 679 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 679 "/root/db2025-amatilasdb/src/parser/yacc.y"
             { (yyval.sv_orderby_dir) = OrderBy_DEFAULT; }
-#line 2660 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2660 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 114: /* opt_limit_clause: LIMIT VALUE_INT  */
-#line 684 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 684 "/root/db2025-amatilasdb/src/parser/yacc.y"
     {
         (yyval.sv_int) = (yyvsp[0].sv_int);
     }
-#line 2668 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2668 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 115: /* opt_limit_clause: %empty  */
-#line 687 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 687 "/root/db2025-amatilasdb/src/parser/yacc.y"
                     { (yyval.sv_int) = -1; }
-#line 2674 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2674 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 116: /* set_knob_type: ENABLE_NESTLOOP  */
-#line 691 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 691 "/root/db2025-amatilasdb/src/parser/yacc.y"
                     { (yyval.sv_setKnobType) = EnableNestLoop; }
-#line 2680 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2680 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 117: /* set_knob_type: ENABLE_SORTMERGE  */
-#line 692 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 692 "/root/db2025-amatilasdb/src/parser/yacc.y"
                          { (yyval.sv_setKnobType) = EnableSortMerge; }
-#line 2686 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2686 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
   case 118: /* set_knob_type: OUTPUT_FILE  */
-#line 693 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 693 "/root/db2025-amatilasdb/src/parser/yacc.y"
                     { (yyval.sv_setKnobType) = OutputFile; }
-#line 2692 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2692 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
     break;
 
 
-#line 2696 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.tab.cpp"
+#line 2696 "/root/db2025-amatilasdb/src/parser/yacc.tab.cpp"
 
       default: break;
     }
@@ -2921,5 +2921,5 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 699 "/home/wangze/caonimiaobi/db2025-amatilasdb/src/parser/yacc.y"
+#line 699 "/root/db2025-amatilasdb/src/parser/yacc.y"
 

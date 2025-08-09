@@ -21,6 +21,9 @@ See the Mulan PSL v2 for more details. */
 #include "common/common.h"
 #include "transaction/txn_defs.h"
 #include "record/rm_defs.h"
+#include "read_view.h"
+
+class TransactionManager;
 
 /** 表示此tuple的前一个版本的链接 */
 struct UndoLink {
@@ -132,12 +135,75 @@ class Transaction {
 
     /** @return 撤销日志的数量 */
     inline auto GetUndoLogNum() -> size_t {
-        std::scoped_lock<std::mutex> lck(latch_);
+        std::unique_lock<std::mutex> lock(latch_);
         return undo_logs_.size();
       }
 
 
+
+    /** 获取事务的撤销日志 */
+    std::vector<UndoLog> &GetUndoLogs() { return undo_logs_; }
+
+    /** 获取事务的撤销日志（只读） */
+    const std::vector<UndoLog> &GetUndoLogs() const { return undo_logs_; }
+    
+    /** ReadView相关方法 */
+    
+    /**
+     * @brief 获取或创建事务的ReadView
+     * @param txn_mgr TransactionManager指针，用于获取活跃事务信息
+     * @return std::shared_ptr<ReadView> 事务的ReadView
+     */
+    std::shared_ptr<ReadView> GetReadView(TransactionManager* txn_mgr);
+
+    /**
+     * @brief 强制创建新的ReadView（用于RC隔离级别）
+     * @param txn_mgr TransactionManager指针
+     * @return std::shared_ptr<ReadView> 新创建的ReadView
+     */
+    std::shared_ptr<ReadView> CreateFreshReadView(TransactionManager* txn_mgr);
+
+    /**
+     * @brief 设置ReadView（用于测试或特殊场景）
+     * @param read_view 要设置的ReadView
+     */
+    void SetReadView(std::shared_ptr<ReadView> read_view) {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        read_view_ = read_view;
+        read_view_created_ = true;
+    }
+
+    /**
+     * @brief 检查是否已创建ReadView
+     * @return bool 是否已创建ReadView
+     */
+    bool HasReadView() const {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        return read_view_created_ && read_view_ != nullptr;
+    }
+
+    /**
+     * @brief 清除ReadView（用于事务结束时清理）
+     */
+    void ClearReadView() {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        read_view_.reset();
+        read_view_created_ = false;
+    }
+
+    /**
+     * @brief 获取当前ReadView（不创建新的）
+     * @return std::shared_ptr<ReadView> 当前ReadView，可能为nullptr
+     */
+    std::shared_ptr<ReadView> GetCurrentReadView() const {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        return read_view_;
+    }
+
+
    private:
+    std::shared_ptr<ReadView> CreateReadView(TransactionManager* txn_mgr);
+    
     bool txn_mode_;                   // 用于标识当前事务为显式事务还是单条SQL语句的隐式事务
     TransactionState state_;          // 事务状态
     IsolationLevel isolation_level_;  // 事务的隔离级别，默认隔离级别为可串行化
@@ -159,6 +225,12 @@ class Transaction {
   * 其他撤销日志/表堆将存储 (txn_id, index) 对，因此只能向此vector中追加内容或就地更新内容，而不能删除任何内容。
   */
   std::vector<UndoLog> undo_logs_;
+  /** 事务的ReadView，用于MVCC可见性判断 */
+  std::shared_ptr<ReadView> read_view_;
+  /** ReadView是否已创建的标志 */
+  bool read_view_created_ = false;
+  /** 用于保护ReadView访问的互斥锁 */
+  mutable std::mutex read_view_mutex_;
   /** 用于访问事务级撤销日志的锁。 */
   std::mutex latch_;
 };

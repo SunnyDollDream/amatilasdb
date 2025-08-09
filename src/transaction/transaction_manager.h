@@ -25,6 +25,7 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm_manager.h"
 #include "transaction.h"
 #include "watermark.h"
+#include "read_view.h"
 
 
 // 为std::pair<std::string, Rid>定义哈希函数
@@ -152,6 +153,56 @@ public:
 
   /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
   void GarbageCollection();
+  
+  /** 为事务创建ReadView */
+  std::shared_ptr<ReadView> CreateReadViewForTransaction(Transaction* txn);
+  
+  /** 判断版本是否对事务可见 */
+  bool IsVersionVisible(const UndoLog& undo_log, Transaction* txn);
+  
+  /** 获取元组的可见性 */
+  enum class TupleVisibility {
+    VISIBLE,      // 可见
+    INVISIBLE,    // 不可见
+    DELETED       // 已删除
+  };
+  
+  TupleVisibility GetTupleVisibility(const Rid& rid, Transaction* txn, const std::string& table_name);
+  
+  /**
+   * @brief 获取当前活跃事务ID列表
+   * @return std::vector<txn_id_t> 活跃事务ID列表
+   */
+  std::vector<txn_id_t> GetActiveTransactionIds() {
+      std::lock_guard<std::mutex> lock(latch_);
+      return std::vector<txn_id_t>(running_txns_.begin(), running_txns_.end());
+  }
+
+  /**
+   * @brief 获取下一个事务ID（不分配）
+   * @return txn_id_t 下一个将要分配的事务ID
+   */
+  txn_id_t GetNextTransactionId() const {
+      return next_txn_id_.load();
+  }
+
+  /**
+   * @brief 注册活跃事务
+   * @param txn_id 事务ID
+   */
+  void RegisterActiveTransaction(txn_id_t txn_id) {
+      std::lock_guard<std::mutex> lock(latch_);
+      running_txns_.insert(txn_id);
+  }
+
+  /**
+   * @brief 注销活跃事务
+   * @param txn_id 事务ID
+   */
+  void UnregisterActiveTransaction(txn_id_t txn_id) {
+      std::lock_guard<std::mutex> lock(latch_);
+      running_txns_.erase(txn_id);
+  }
 
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
