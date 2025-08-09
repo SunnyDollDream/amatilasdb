@@ -76,7 +76,7 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context){
         }
     } else if (auto load_plan = std::dynamic_pointer_cast<LoadPlan>(plan)) {
         // 处理LOAD语句
-        auto load_executor = std::make_unique<LoadExecutor>(sm_manager_, load_plan->tab_name_, load_plan->file_name_, context);
+        auto load_executor = std::make_unique<LoadExecutor>(sm_manager_, disk_manager_,load_plan->tab_name_, load_plan->file_name_, context);
         run_dml(std::move(load_executor));
     } else {
         throw InternalError("Unsupported plan type");
@@ -291,9 +291,7 @@ void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec){
     if (auto load_exec = dynamic_cast<LoadExecutor*>(exec.get())) {
         // LoadExecutor需要特殊处理：先初始化，然后循环插入所有数据
         load_exec->beginTuple();
-        while (!load_exec->is_end()) {
-            load_exec->nextTuple();
-        }
+        load_exec->nextTuple();
     } else {
         // 其他executor只需要调用Next()
     exec->Next();

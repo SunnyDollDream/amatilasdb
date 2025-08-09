@@ -33,13 +33,14 @@ class Planner;
 class QlManager {
    private:
     SmManager *sm_manager_;
+    DiskManager *disk_manager_;
     TransactionManager *txn_mgr_;
     Planner *planner_;
     BufferPoolManager *buffer_pool_manager_;
 
    public:
-    QlManager(SmManager *sm_manager, TransactionManager *txn_mgr, Planner *planner, BufferPoolManager *buffer_pool_manager = nullptr) 
-        : sm_manager_(sm_manager),  txn_mgr_(txn_mgr), planner_(planner), buffer_pool_manager_(buffer_pool_manager) {}
+    QlManager(SmManager *sm_manager, DiskManager *disk_manager_,TransactionManager *txn_mgr, Planner *planner, BufferPoolManager *buffer_pool_manager = nullptr)
+        : sm_manager_(sm_manager), disk_manager_(disk_manager_) ,txn_mgr_(txn_mgr), planner_(planner), buffer_pool_manager_(buffer_pool_manager) {}
 
     void run_mutli_query(std::shared_ptr<Plan> plan, Context *context);
     void run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Context *context);

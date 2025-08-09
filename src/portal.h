@@ -55,10 +55,11 @@ class Portal
 {
    private:
     SmManager *sm_manager_;
+    DiskManager* disk_manager_;
     
 
    public:
-    Portal(SmManager *sm_manager) : sm_manager_(sm_manager){}
+    Portal(SmManager *sm_manager,DiskManager *disk_manager_) : sm_manager_(sm_manager),disk_manager_(disk_manager_){}
     ~Portal(){}
 
     // 将查询执行计划转换成对应的算子树
@@ -74,7 +75,7 @@ class Portal
         } else if (auto x = std::dynamic_pointer_cast<ExplainPlan>(plan)) {
             return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         } else if (auto x = std::dynamic_pointer_cast<LoadPlan>(plan)) {
-            std::unique_ptr<AbstractExecutor> root = std::make_unique<LoadExecutor>(sm_manager_, x->tab_name_, x->file_name_, context);
+            std::unique_ptr<AbstractExecutor> root = std::make_unique<LoadExecutor>(sm_manager_, disk_manager_,x->tab_name_, x->file_name_, context);
             return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
         } else if (auto x = std::dynamic_pointer_cast<DMLPlan>(plan)) {
             switch(x->tag) {
@@ -233,7 +234,7 @@ class Portal
             return std::make_unique<FilterExecutor>(convert_plan_executor(x->subplan_, context),
                                                    x->conds_);
         } else if(auto x = std::dynamic_pointer_cast<LoadPlan>(plan)) {
-            return std::make_unique<LoadExecutor>(sm_manager_, x->tab_name_, x->file_name_, context);
+            return std::make_unique<LoadExecutor>(sm_manager_, disk_manager_,x->tab_name_, x->file_name_, context);
         }
         return nullptr;
     }

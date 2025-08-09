@@ -71,6 +71,11 @@ class RmFileHandle {
         return Bitmap::is_set(page_handle.bitmap, rid.slot_no);  // page的slot_no位置上是否有record
     }
 
+    void set_file_hdr(int num_pages, int first_free_page_no) {
+        file_hdr_.num_pages = num_pages;
+        file_hdr_.first_free_page_no = first_free_page_no;
+    }
+
     std::unique_ptr<RmRecord> get_record(const Rid &rid, Context *context) const;
 
     Rid insert_record(char *buf, Context *context);

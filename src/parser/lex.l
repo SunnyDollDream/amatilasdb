@@ -39,7 +39,8 @@ identifier {alpha}(_|{alpha}|{digit})*
 value_int {digit}+
 value_float {digit}+\.({digit}+)?
 value_string '[^']*'
-single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."|"+"|"-"|"/"
+file_path [a-zA-Z0-9_./\-]+\.csv
+single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 
 %x STATE_COMMENT
 
@@ -138,6 +139,10 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."|"+"|"-"|"/"
 {value_string} {
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
+}
+{file_path} {
+    yylval->sv_str = std::string(yytext);
+    return FILE_PATH;
 }
     /* EOF */
 <<EOF>> { return T_EOF; }
