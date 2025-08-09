@@ -116,6 +116,18 @@ public:
         scan_ = std::make_unique<RmScan>(fh_);
         while (!scan_->is_end())
         {
+            // MVCC可见性检查
+            if (context_ && context_->txn_) {
+                // 使用全局txn_manager进行可见性检查
+                extern std::unique_ptr<TransactionManager> txn_manager;
+                auto visibility = txn_manager->GetTupleVisibility(
+                    scan_->rid(), context_->txn_, tab_name_);
+                if (visibility != TransactionManager::TupleVisibility::VISIBLE) {
+                    scan_->next();
+                    continue;
+                }
+            }
+            
             auto rec = fh_->get_record(scan_->rid(), context_);
             if (check_cons(fed_conds_, rec.get(), cols_))
             {
@@ -131,6 +143,18 @@ public:
         scan_->next();
         while (!scan_->is_end())
         {
+            // MVCC可见性检查
+            if (context_ && context_->txn_) {
+                // 使用全局txn_manager进行可见性检查
+                extern std::unique_ptr<TransactionManager> txn_manager;
+                auto visibility = txn_manager->GetTupleVisibility(
+                    scan_->rid(), context_->txn_, tab_name_);
+                if (visibility != TransactionManager::TupleVisibility::VISIBLE) {
+                    scan_->next();
+                    continue;
+                }
+            }
+            
             auto rec = fh_->get_record(scan_->rid(), context_);
             if (check_cons(fed_conds_, rec.get(), cols_))
             {

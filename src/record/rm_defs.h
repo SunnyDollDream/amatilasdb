@@ -142,4 +142,38 @@ struct RmRecord {
         allocated_ = false;
         data = nullptr;
     }
+    
+    // 比较运算符，用于在容器中使用
+    bool operator==(const RmRecord& other) const {
+        if (size != other.size) return false;
+        if (data == nullptr && other.data == nullptr) return true;
+        if (data == nullptr || other.data == nullptr) return false;
+        return memcmp(data, other.data, size) == 0;
+    }
+    
+    bool operator!=(const RmRecord& other) const {
+        return !(*this == other);
+    }
 };
+
+// 为RmRecord定义哈希函数，以便在unordered_map中使用
+namespace std {
+    template<>
+    struct hash<RmRecord> {
+        std::size_t operator()(const RmRecord& record) const {
+            if (record.data == nullptr || record.size == 0) {
+                return 0;
+            }
+            
+            std::size_t hash_value = 0;
+            const char* data_ptr = record.data;
+            
+            // 使用简单的哈希算法
+            for (int i = 0; i < record.size; ++i) {
+                hash_value = hash_value * 31 + static_cast<std::size_t>(data_ptr[i]);
+            }
+            
+            return hash_value;
+        }
+    };
+}

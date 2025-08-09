@@ -19,16 +19,19 @@ See the Mulan PSL v2 for more details. */
 // used for data_send
 static int const_offset = -1;
 
+// Forward declaration
+class TransactionManager;
+
 class Context {
 public:
     Context (LockManager *lock_mgr, LogManager *log_mgr, 
             Transaction *txn, char *data_send = nullptr, int *offset = &const_offset)
         : lock_mgr_(lock_mgr), log_mgr_(log_mgr), txn_(txn),
-          data_send_(data_send), offset_(offset) {
+          data_send_(data_send), offset_(offset), txn_mgr_(nullptr) {
             ellipsis_ = false;
           }
 
-    // TransactionManager *txn_mgr_;
+    TransactionManager *txn_mgr_;
     LockManager *lock_mgr_;
     LogManager *log_mgr_;
     Transaction *txn_;

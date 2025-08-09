@@ -32,47 +32,38 @@ Transaction *TransactionManager::begin(Transaction *txn,
   // 4. 返回当前事务指针
   // 如果需要支持MVCC请在上述过程中添加代码
 
-  // 1
+  // 1. 判断传入事务参数是否为空指针
   if (txn == nullptr) {
-    // 2
-    txn = new Transaction(next_txn_id_);
-    next_txn_id_++;
-  } else {
-    // 如果重用现有事务，需要清空write_set
-    txn->get_write_set()->clear();
-    txn->get_lock_set()->clear();
+    txn = new Transaction(next_txn_id_.fetch_add(1), IsolationLevel::READ_COMMITTED);
   }
-  // 3
-  // 设置事务状态为DEFAULT
-  txn->set_state(TransactionState::DEFAULT);
-  // 设置int64_t的时间戳
-  txn->set_start_ts(next_timestamp_);
-  next_timestamp_++;
-
-  // MVCC: 将事务添加到水印管理中
-  watermark_.AddTxn(txn->get_start_ts());
-
-  // 将事务加入到全局事务表中
+  
   std::unique_lock<std::mutex> lock(latch_);
+  // 2. 设置事务状态为 GROWING
+  txn->set_state(TransactionState::GROWING);
+  
+  // 3. 将事务加入到全局事务表中
   txn_map[txn->get_transaction_id()] = txn;
-  running_txns_.insert(txn->get_transaction_id());
   lock.unlock();
 
-  // 记录BEGIN日志
-    if (log_manager != nullptr) {
-        BeginLogRecord begin_log(txn->get_transaction_id());
-        begin_log.prev_lsn_ = txn->get_prev_lsn();
-        lsn_t lsn = log_manager->add_log_to_buffer(&begin_log);
-        txn->set_prev_lsn(lsn);
-    }
+  // 新增：注册为活跃事务
+  RegisterActiveTransaction(txn->get_transaction_id());
+  
+  // 4. MVCC: 分配读时间戳
+  assign_read_timestamp(txn);
 
-    // MVCC: 为事务创建ReadView（在需要时延迟创建）
-    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-        CreateReadViewForTransaction(txn);
-    }
-
-    // 4
-    return txn;
+  // 创建事务的ReadView，固定整个事务期间的可见性快照
+  auto read_view = CreateReadViewForTransaction(txn);
+  txn->SetReadView(read_view);
+  
+  // 5. 记录 BEGIN 日志
+  if (log_manager != nullptr) {
+    BeginLogRecord log_record(txn->get_transaction_id());
+    log_record.prev_lsn_ = txn->get_prev_lsn();
+    lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
+    txn->set_prev_lsn(lsn);
+  }
+  
+  return txn;
 }
 
 /**
@@ -89,61 +80,68 @@ void TransactionManager::commit(Transaction *txn, LogManager *log_manager) {
   // 5. 更新事务状态
   // 如果需要支持MVCC请在上述过程中添加代码
 
-  // 记录COMMIT日志
+  // 1. 提交前验证事务（检查写写冲突）
+  if (!ValidateTransaction(txn)) {
+    // 验证失败，回滚事务
+    abort(txn, log_manager);
+    throw TransactionAbortException(txn->get_transaction_id(), AbortReason::LOCK_ON_SHIRINKING);
+  }
+
+  // 2. MVCC: 分配提交时间戳
+  assign_commit_timestamp(txn);
+  
+  // 3. MVCC: 更新所有撤销日志的时间戳
+  size_t undo_log_num = txn->GetUndoLogNum();
+  for (size_t i = 0; i < undo_log_num; i++) {
+    auto undo_log = txn->GetUndoLog(i);
+    undo_log.ts_ = txn->get_commit_ts();
+    txn->ModifyUndoLog(i, undo_log);
+  }
+  
+  // 4. MVCC: 标记所有版本为已提交状态
+  auto write_set = txn->get_write_set();
+  for (auto* write_record : *write_set) {
+    MarkVersionCommitted(write_record->GetRid(), txn->get_transaction_id());
+  }
+  
+  // 5. 设置事务状态为 COMMITTED
+  txn->set_state(TransactionState::COMMITTED);
+  
+  // 6. 记录 COMMIT 日志
   if (log_manager != nullptr) {
     CommitLogRecord commit_log(txn->get_transaction_id());
     lsn_t lsn = log_manager->add_log_to_buffer(&commit_log);
     txn->set_prev_lsn(lsn);
   }
-
-  // 1 MVCC: 设置提交时间戳
-  txn->set_commit_ts(next_timestamp_);
-  next_timestamp_++;
-
-  // 2 释放锁
+  
+  // 7. 释放所有锁
   auto lock_set = txn->get_lock_set();
-  // 创建lock_set的副本来避免在遍历时修改容器
   std::unordered_set<LockDataId> lock_set_copy = *lock_set;
   for (auto &lock_data_id : lock_set_copy) {
     lock_manager_->unlock(txn, lock_data_id);
   }
-
-  // 3 释放资源
   lock_set->clear();
-
-  // 释放write_set中的WriteRecord指针
-  auto write_set = txn->get_write_set();
-  std::cout << "[DEBUG] TransactionManager::commit: cleaning write_set with "
-            << write_set->size() << " records" << std::endl;
+  
+  // 8. 从活跃事务中注销
+  UnregisterActiveTransaction(txn->get_transaction_id());
+  
+  // 9. 清理 ReadView
+  txn->ClearReadView();
+  
+  // 10. 清理 write_set
   for (auto *write_record : *write_set) {
     delete write_record;
   }
   write_set->clear();
-  std::cout << "[DEBUG] TransactionManager::commit: write_set cleaned"
-            << std::endl;
-
-  // 4 日志刷入磁盘
+  
+  // 11. 日志刷入磁盘
   if (log_manager != nullptr) {
     log_manager->flush_log_to_disk();
   }
-
-  // 清除ReadView
-  txn->ClearReadView();
-
-  // 5 更新事务状态
-  txn->set_state(TransactionState::COMMITTED);
-
-  // MVCC: 从水印管理中移除事务并更新提交时间戳
-  watermark_.RemoveTxn(txn->get_start_ts());
-  watermark_.UpdateCommitTs(txn->get_commit_ts());
-
-  // 从运行事务集合中移除
-  std::unique_lock<std::mutex> lock(latch_);
-  running_txns_.erase(txn->get_transaction_id());
-  lock.unlock();
-
-  // 定期进行垃圾回收
-  if (next_timestamp_ % 100 == 0) {
+  
+  // 12. 触发垃圾回收
+  committed_txn_count_++;
+  if (committed_txn_count_ % GC_THRESHOLD == 0) {
     GarbageCollection();
   }
 }
@@ -162,40 +160,39 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
   // 5. 更新事务状态
   // 如果需要支持MVCC请在上述过程中添加代码
 
-  // 1 回滚写操作
-
+  // 1. 设置事务状态为 ABORTED
+  txn->set_state(TransactionState::ABORTED);
+  
+  // 2. MVCC: 从水位线跟踪中移除事务
+  if (txn->get_read_ts() != 0) {  // 检查是否已分配读时间戳
+    running_txns_.RemoveTxn(txn->get_read_ts());
+  }
+  
+  // 3. MVCC: 清理已回滚的版本
   auto write_set = txn->get_write_set();
-  std::cout << "[DEBUG] Transaction " << txn->get_transaction_id()
-            << " abort: write_set size = " << write_set->size() << std::endl;
-
-  // 逆序回滚写操作
+  for (auto *write_record : *write_set) {
+    if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
+        write_record->GetWriteType() == WType::DELETE_TUPLE) {
+      CleanupAbortedVersion(write_record->GetRid(), txn->get_transaction_id());
+    }
+  }
+  
+  // 4. 回滚所有写操作
   for (auto i = write_set->rbegin(); i != write_set->rend(); i++) {
     WriteRecord *write_record = *i;
     auto &tab_name = write_record->GetTableName();
     auto &rid = write_record->GetRid();
     auto type = write_record->GetWriteType();
 
-    std::cout << "[DEBUG] Rolling back operation: type="
-              << static_cast<int>(type) << ", table=" << tab_name << ", rid=("
-              << rid.page_no << "," << rid.slot_no << ")" << std::endl;
-
     // 获取表的文件句柄
     auto &fh = sm_manager_->fhs_[tab_name];
-    auto &ih = sm_manager_->ihs_[tab_name];
-    (void)ih; // 避免未使用变量警告
-
-    // 获取表的元数据
     auto &tab_meta = sm_manager_->db_.get_table(tab_name);
 
     switch (type) {
     case WType::INSERT_TUPLE: {
-      // 回滚插入：先删除索引项，再删除记录
-      std::cout << "[DEBUG] INSERT_TUPLE rollback: deleting record at ("
-                << rid.page_no << "," << rid.slot_no << ")" << std::endl;
-      // 首先获取当前记录用于删除索引项
+      // 回滚插入：删除记录和索引项
       auto insert_record = fh->get_record(rid, nullptr);
-      std::cout << "[DEBUG] Got record for index deletion" << std::endl;
-
+      
       // 删除索引项
       for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
         auto &index = tab_meta.indexes[idx];
@@ -216,15 +213,12 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
       }
       // 删除记录
       fh->delete_record(rid, nullptr);
-      std::cout << "[DEBUG] INSERT_TUPLE rollback completed" << std::endl;
       break;
     }
     case WType::DELETE_TUPLE: {
-      // 回滚删除：重新插入删除的记录和对应的索引项
-      std::cout << "[DEBUG] DELETE_TUPLE rollback: reinserting record at ("
-                << rid.page_no << "," << rid.slot_no << ")" << std::endl;
+      // 回滚删除：重新插入记录和索引项
       fh->insert_record(rid, write_record->GetRecord().data);
-      std::cout << "[DEBUG] Record reinserted" << std::endl;
+      
       // 重新插入索引项
       for (size_t idx = 0; idx < tab_meta.indexes.size(); ++idx) {
         auto &index = tab_meta.indexes[idx];
@@ -244,14 +238,10 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
         index_handle->insert_entry(key, rid, txn);
         delete[] key;
       }
-      std::cout << "[DEBUG] DELETE_TUPLE rollback completed" << std::endl;
       break;
     }
     case WType::UPDATE_TUPLE: {
       // 回滚更新：恢复原来的记录
-      std::cout << "[DEBUG] UPDATE_TUPLE rollback: restoring record at ("
-                << rid.page_no << "," << rid.slot_no << ")" << std::endl;
-      // 首先获取当前记录用于删除索引
       auto update_current_record = fh->get_record(rid, nullptr);
 
       // 更新索引：删除当前记录的索引项，插入原始记录的索引项
@@ -290,52 +280,42 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
 
       // 恢复记录到原始状态
       fh->update_record(rid, write_record->GetRecord().data, nullptr);
-      std::cout << "[DEBUG] UPDATE_TUPLE rollback completed" << std::endl;
       break;
     }
     }
   }
 
-  // 2 释放锁
+  // 5. 记录 ABORT 日志
+  if (log_manager != nullptr) {
+    AbortLogRecord log_record(txn->get_transaction_id());
+    log_record.prev_lsn_ = txn->get_prev_lsn();
+    lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
+    txn->set_prev_lsn(lsn);
+  }
+  
+  // 6. 释放所有锁
   auto lock_set = txn->get_lock_set();
-  // 创建lock_set的副本，避免在遍历时修改原容器导致迭代器失效
   auto lock_set_copy = *lock_set;
   for (auto &lock_data_id : lock_set_copy) {
     lock_manager_->unlock(txn, lock_data_id);
   }
-
-  // 3 释放资源
   lock_set->clear();
 
-  // 释放write_set中的WriteRecord指针
+  // 7. 从活跃事务中注销
+  UnregisterActiveTransaction(txn->get_transaction_id());
+
+  // 8. 清理 ReadView
+  txn->ClearReadView();
+
+  // 9. 清理 write_set
   for (auto *write_record : *write_set) {
     delete write_record;
   }
   write_set->clear();
 
-  // 4. 刷盘
+  // 10. 日志刷入磁盘
   if (log_manager != nullptr) {
-
     log_manager->flush_log_to_disk();
-  }
-
-  // 清除ReadView
-  txn->ClearReadView();
-
-  // 5 更新事务状态
-  txn->set_state(TransactionState::ABORTED);
-
-  // MVCC: 从水印管理中移除事务
-  watermark_.RemoveTxn(txn->get_start_ts());
-
-  // 从运行事务集合中移除
-  std::unique_lock<std::mutex> lock(latch_);
-  running_txns_.erase(txn->get_transaction_id());
-  lock.unlock();
-
-  // 定期进行垃圾回收
-  if (next_timestamp_ % 100 == 0) {
-    GarbageCollection();
   }
 }
 
@@ -343,71 +323,173 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
 
 /**
  * @description: 更新元组的undo链接
- * @param {RID} rid 记录ID
- * @param {UndoLink} undo_link undo链接
- * @param {std::string} table_name 表名
+ * @param {Rid} rid 记录ID
+ * @param {UndoLink} prev_link undo链接
+ * @param {std::function} check 检查函数
  */
-void TransactionManager::UpdateUndoLink(Rid rid,
-                                        std::optional<UndoLink> undo_link,
-                                        const std::string &table_name) {
-  std::unique_lock<std::shared_mutex> lock(page_version_info_mutex_);
-  auto key = std::make_pair(table_name, rid);
-  if (undo_link.has_value()) {
-    page_version_info_[key].undo_link_ = undo_link.value();
-  } else {
-    page_version_info_.erase(key);
+bool TransactionManager::UpdateUndoLink(Rid rid,
+                                        std::optional<UndoLink> prev_link,
+                                        std::function<bool(std::optional<UndoLink>)> &&check) {
+  // 获取页面ID和槽偏移
+  page_id_t page_id = rid.page_no;
+  slot_offset_t slot_offset = rid.slot_no;
+  
+  std::unique_lock<std::shared_mutex> lock(version_info_mutex_);
+  
+  // 获取当前值进行检查
+  std::optional<UndoLink> current_link;
+  auto page_it = version_info_.find(page_id);
+  if (page_it != version_info_.end()) {
+    auto page_info = page_it->second;
+    std::shared_lock<std::shared_mutex> page_lock(page_info->mutex_);
+    auto slot_it = page_info->prev_version_.find(slot_offset);
+    if (slot_it != page_info->prev_version_.end()) {
+      current_link = slot_it->second.prev_;
+    }
   }
+  
+  // 执行检查函数
+  if (check && !check(current_link)) {
+    return false;
+  }
+  
+  // 获取或创建页面版本信息
+  if (page_it == version_info_.end()) {
+    if (prev_link.has_value()) {
+      version_info_[page_id] = std::make_shared<PageVersionInfo>();
+      page_it = version_info_.find(page_id);
+    } else {
+      return true; // 没有版本信息且要删除，直接返回成功
+    }
+  }
+  
+  auto page_info = page_it->second;
+  std::unique_lock<std::shared_mutex> page_lock(page_info->mutex_);
+  
+  if (prev_link.has_value()) {
+    // 创建VersionUndoLink并设置
+    VersionUndoLink version_link;
+    version_link.prev_ = prev_link.value();
+    page_info->prev_version_[slot_offset] = version_link;
+  } else {
+    // 删除版本信息
+    page_info->prev_version_.erase(slot_offset);
+    if (page_info->prev_version_.empty()) {
+      page_lock.unlock();
+      version_info_.erase(page_id);
+    }
+  }
+  return true;
 }
 
 /**
  * @description: 更新元组的版本链接
  * @param {Rid} rid 记录ID
- * @param {VersionUndoLink} version_link 版本链接
- * @param {std::string} table_name 表名
+ * @param {VersionUndoLink} prev_version 版本链接
+ * @param {std::function} check 检查函数
  */
-void TransactionManager::UpdateVersionLink(
-    Rid rid, std::optional<VersionUndoLink> version_link,
-    const std::string &table_name) {
-  std::unique_lock<std::shared_mutex> lock(page_version_info_mutex_);
-  auto key = std::make_pair(table_name, rid);
-  if (version_link.has_value()) {
-    page_version_info_[key].version_link_ = version_link.value();
-  } else {
-    page_version_info_[key].version_link_ = std::nullopt;
+bool TransactionManager::UpdateVersionLink(
+    Rid rid, std::optional<VersionUndoLink> prev_version,
+    std::function<bool(std::optional<VersionUndoLink>)> &&check) {
+  page_id_t page_id = rid.page_no;
+  slot_offset_t slot_offset = rid.slot_no;
+  
+  std::unique_lock<std::shared_mutex> lock(version_info_mutex_);
+  
+  // 获取当前值进行检查
+  std::optional<VersionUndoLink> current_version;
+  auto page_it = version_info_.find(page_id);
+  if (page_it != version_info_.end()) {
+    auto page_info = page_it->second;
+    std::shared_lock<std::shared_mutex> page_lock(page_info->mutex_);
+    auto slot_it = page_info->prev_version_.find(slot_offset);
+    if (slot_it != page_info->prev_version_.end()) {
+      current_version = slot_it->second;
+    }
   }
+  
+  // 执行检查函数
+  if (check && !check(current_version)) {
+    return false;
+  }
+  
+  if (page_it == version_info_.end()) {
+    if (prev_version.has_value()) {
+      version_info_[page_id] = std::make_shared<PageVersionInfo>();
+      page_it = version_info_.find(page_id);
+    } else {
+      return true;
+    }
+  }
+  
+  auto page_info = page_it->second;
+  std::unique_lock<std::shared_mutex> page_lock(page_info->mutex_);
+  
+  if (prev_version.has_value()) {
+    page_info->prev_version_[slot_offset] = prev_version.value();
+  } else {
+    page_info->prev_version_.erase(slot_offset);
+    if (page_info->prev_version_.empty()) {
+      page_lock.unlock();
+      version_info_.erase(page_id);
+    }
+  }
+  return true;
 }
 
 /**
  * @description: 获取元组的undo链接
  * @param {Rid} rid 记录ID
- * @param {std::string} table_name 表名
  * @return {std::optional<UndoLink>} undo链接
  */
 std::optional<UndoLink>
-TransactionManager::GetUndoLink(Rid rid, const std::string &table_name) {
-  std::shared_lock<std::shared_mutex> lock(page_version_info_mutex_);
-  auto key = std::make_pair(table_name, rid);
-  auto it = page_version_info_.find(key);
-  if (it != page_version_info_.end()) {
-    return it->second.undo_link_;
+TransactionManager::GetUndoLink(Rid rid) {
+  page_id_t page_id = rid.page_no;
+  slot_offset_t slot_offset = rid.slot_no;
+  
+  std::shared_lock<std::shared_mutex> lock(version_info_mutex_);
+  
+  auto page_it = version_info_.find(page_id);
+  if (page_it == version_info_.end()) {
+    return std::nullopt;
   }
+  
+  auto page_info = page_it->second;
+  std::shared_lock<std::shared_mutex> page_lock(page_info->mutex_);
+  
+  auto slot_it = page_info->prev_version_.find(slot_offset);
+  if (slot_it != page_info->prev_version_.end()) {
+    return slot_it->second.prev_;
+  }
+  
   return std::nullopt;
 }
 
 /**
  * @description: 获取元组的版本链接
  * @param {Rid} rid 记录ID
- * @param {std::string} table_name 表名
  * @return {std::optional<VersionUndoLink>} 版本链接
  */
 std::optional<VersionUndoLink>
-TransactionManager::GetVersionLink(Rid rid, const std::string &table_name) {
-  std::shared_lock<std::shared_mutex> lock(page_version_info_mutex_);
-  auto key = std::make_pair(table_name, rid);
-  auto it = page_version_info_.find(key);
-  if (it != page_version_info_.end()) {
-    return it->second.version_link_;
+TransactionManager::GetVersionLink(Rid rid) {
+  page_id_t page_id = rid.page_no;
+  slot_offset_t slot_offset = rid.slot_no;
+  
+  std::shared_lock<std::shared_mutex> lock(version_info_mutex_);
+  
+  auto page_it = version_info_.find(page_id);
+  if (page_it == version_info_.end()) {
+    return std::nullopt;
   }
+  
+  auto page_info = page_it->second;
+  std::shared_lock<std::shared_mutex> page_lock(page_info->mutex_);
+  
+  auto slot_it = page_info->prev_version_.find(slot_offset);
+  if (slot_it != page_info->prev_version_.end()) {
+    return slot_it->second;
+  }
+  
   return std::nullopt;
 }
 
@@ -448,7 +530,7 @@ UndoLog TransactionManager::GetUndoLog(UndoLink undo_link) {
  * @return {timestamp_t} 水印时间戳
  */
 timestamp_t TransactionManager::GetWatermark() {
-  return watermark_.GetWatermark();
+  return running_txns_.GetWatermark();
 }
 
 /**
@@ -485,8 +567,6 @@ void TransactionManager::GarbageCollection() {
  * @return std::shared_ptr<ReadView> 创建的ReadView
  */
 std::shared_ptr<ReadView> TransactionManager::CreateReadViewForTransaction(Transaction* txn) {
-  std::lock_guard<std::mutex> lock(latch_);
-  
   // 对于REPEATABLE_READ隔离级别，如果已有ReadView则复用
   if (txn->get_isolation_level() == IsolationLevel::REPEATABLE_READ && txn->HasReadView()) {
     return txn->GetCurrentReadView();
@@ -494,9 +574,12 @@ std::shared_ptr<ReadView> TransactionManager::CreateReadViewForTransaction(Trans
   
   // 获取当前活跃事务列表
   std::vector<txn_id_t> active_txns;
-  for (const auto& txn_id : running_txns_) {
-    if (txn_id != txn->get_transaction_id()) {
-      active_txns.push_back(txn_id);
+  {
+    std::lock_guard<std::mutex> lock(active_txns_mutex_);
+    for (const auto& txn_id : active_transaction_ids_) {
+      if (txn_id != txn->get_transaction_id()) {
+        active_txns.push_back(txn_id);
+      }
     }
   }
   
@@ -513,89 +596,271 @@ std::shared_ptr<ReadView> TransactionManager::CreateReadViewForTransaction(Trans
   return read_view;
 }
 
-/**
- * @brief 判断版本是否对事务可见
- * @param undo_log 版本的undo日志
- * @param txn 事务指针
- * @return bool 是否可见
- */
-bool TransactionManager::IsVersionVisible(const UndoLog& undo_log, Transaction* txn) {
-  // 获取或创建ReadView
-  auto read_view = txn->GetReadView(this);
-  if (!read_view) {
-    read_view = CreateReadViewForTransaction(txn);
-  }
-  
-  // 获取版本的事务ID
-  txn_id_t version_txn_id = undo_log.prev_version_.prev_txn_;
-  
-  // 如果版本事务ID无效，说明是原始版本，可见
-  if (version_txn_id == INVALID_TXN_ID) {
-    return true;
-  }
-  
-  // 检查版本事务是否已提交
-  {
-    std::lock_guard<std::mutex> lock(latch_);
-    auto it = running_txns_.find(version_txn_id);
-    if (it != running_txns_.end()) {
-      // 事务仍在运行，只有创建事务自己可见
-      return version_txn_id == txn->get_transaction_id();
-    }
-  }
-  
-  // 事务已提交，使用ReadView判断可见性
-  return read_view->IsVisible(version_txn_id);
-}
+
 
 /**
- * @brief 获取元组的可见性
+ * @brief 获取元组的可见性（带table_name参数）
  * @param rid 记录ID
  * @param txn 事务指针
  * @param table_name 表名
  * @return TupleVisibility 可见性状态
  */
 TransactionManager::TupleVisibility TransactionManager::GetTupleVisibility(const Rid& rid, Transaction* txn, const std::string& table_name) {
-  // 获取或创建ReadView
+  // 获取版本链接
+  auto version_link = GetVersionLink(rid);
+  if (!version_link.has_value()) {
+    return TupleVisibility::VISIBLE; // 没有版本信息，原始版本可见
+  }
+  
+  // 获取undo日志
+  auto undo_log_opt = GetUndoLogOptional(version_link->prev_);
+  if (!undo_log_opt.has_value()) {
+    return TupleVisibility::VISIBLE; // 没有undo日志，原始版本可见
+  }
+  
   auto read_view = txn->GetReadView(this);
   if (!read_view) {
     read_view = CreateReadViewForTransaction(txn);
   }
   
-  // 获取版本链
-  auto version_link = GetVersionLink(rid, table_name);
-  if (!version_link.has_value()) {
-    return TupleVisibility::VISIBLE; // 没有版本链，原始版本可见
+  // 使用IsVersionVisible判断可见性
+  bool visible = IsVersionVisible(version_link->prev_, undo_log_opt.value(), read_view, txn);
+  
+  if (visible) {
+    // 检查是否为删除操作
+    if (undo_log_opt->is_deleted_) {
+      return TupleVisibility::DELETED;
+    }
+    return TupleVisibility::VISIBLE;
   }
   
-  // 遍历版本链，找到第一个可见的版本
-  auto current_link = version_link.value().prev_;
-  while (current_link.prev_txn_ != INVALID_TXN_ID) {
-    // 检查当前版本是否为当前事务的修改
-    if (current_link.prev_txn_ == txn->get_transaction_id()) {
-      // 当前事务的修改，检查是否为删除
-      auto undo_log = GetUndoLogOptional(current_link);
-      if (undo_log.has_value()) {
-        return undo_log->is_deleted_ ? TupleVisibility::DELETED : TupleVisibility::VISIBLE;
-      }
-      return TupleVisibility::VISIBLE;
-    }
-    
-    // 获取版本的undo日志
-    auto undo_log = GetUndoLogOptional(current_link);
-    if (!undo_log.has_value()) {
+  return TupleVisibility::INVISIBLE;
+}
+
+/**
+ * @brief 获取元组的可见性（返回详细结果）
+ * @param rid 记录ID
+ * @param current_txn 事务指针
+ * @return TupleVisibilityResult 可见性状态
+ */
+TransactionManager::TupleVisibilityResult TransactionManager::GetTupleVisibility(Rid rid, Transaction* current_txn) {
+  TupleVisibilityResult result;
+  result.is_visible = false;
+  result.is_current_txn_version = false;
+  
+  // 获取或创建ReadView（RR隔离级别：整个事务期间使用同一个ReadView）
+  std::shared_ptr<ReadView> read_view = nullptr;
+  if (current_txn != nullptr) {
+    read_view = current_txn->GetReadView(this);  // 对于RR，这会复用已创建的ReadView
+  }
+  
+  // 获取最新版本链
+  auto version_link = GetVersionLink(rid);
+  if (!version_link.has_value()) {
+    // 没有版本链，基础版本可见
+    result.is_visible = true;
+    return result;
+  }
+  
+  // 至少有一个版本，遍历版本链，使用ReadView标准可见性规则
+  auto current_link = version_link->prev_;
+
+  // 首先检查是否是当前事务的修改（无论ReadView如何，当前事务总能看到自己的修改）
+   if (version_link->in_progress_ && current_txn != nullptr) {
+     if (version_link->prev_.prev_txn_ == current_txn->get_transaction_id()) {
+       result.is_current_txn_version = true;
+       auto undo_log_opt = GetUndoLogOptional(current_link);
+       if (undo_log_opt.has_value() && undo_log_opt->is_deleted_) {
+         // 如果是删除标记，直接返回不可见
+         result.is_visible = false;
+         return result;
+       }
+       result.is_visible = true;
+       return result;
+     }
+   }
+  
+  std::optional<UndoLog> undo_log_opt;
+  while (current_link.IsValid()) {
+    undo_log_opt = GetUndoLogOptional(current_link);
+    if (!undo_log_opt.has_value()) {
       break;
     }
     
-    // 检查版本是否可见
-    if (IsVersionVisible(undo_log.value(), txn)) {
-      return undo_log->is_deleted_ ? TupleVisibility::DELETED : TupleVisibility::VISIBLE;
+    const auto& undo_log = *undo_log_opt;
+    // 使用新的ReadView可见性判断
+    if (IsVersionVisible(current_link, undo_log, read_view, current_txn)) {
+      if (undo_log.is_deleted_) {
+        // 如果是删除标记，直接返回不可见
+        result.is_visible = false;
+        return result;
+      }
+      result.is_visible = true;
+      
+      // 找到可见版本，返回完整记录
+       if (undo_log.tuple_test_ != nullptr) {
+         result.visible_record = RmRecord(*undo_log.tuple_test_);
+       }
+      return result;
     }
     
-    // 移动到下一个版本
-    current_link = undo_log->prev_version_;
+    current_link = undo_log.prev_version_;
   }
   
-  // 到达版本链末尾，原始版本可见
-  return TupleVisibility::VISIBLE;
+  // 版本链中没有可见版本，遍历到版本链的最前方，但是不知道最前方版本是insert还是update
+  // insert版本不可见， update版本不可见
+  if (undo_log_opt.has_value() && undo_log_opt->tuple_test_ != nullptr) {
+    // 如果是update版本不可见，再前一个commit版本一定是insert或update，一定可见
+    result.is_visible = true;
+    result.visible_record = RmRecord(*undo_log_opt->tuple_test_);
+  } // 如果是insert版本不可见，再前面没有任何版本，一定不可见
+  
+  return result;
+}
+
+// 新增的MVCC相关方法实现
+
+/**
+ * @brief 分配读时间戳
+ * @param txn 事务指针
+ * @return timestamp_t 分配的读时间戳
+ */
+timestamp_t TransactionManager::assign_read_timestamp(Transaction* txn) {
+  timestamp_t read_ts = next_timestamp_.fetch_add(1);
+  txn->set_start_ts(read_ts);
+  
+  // 将读时间戳加入水位线管理
+  running_txns_.AddTxn(read_ts);
+  
+  return read_ts;
+}
+
+/**
+ * @brief 分配提交时间戳
+ * @param txn 事务指针
+ * @return timestamp_t 分配的提交时间戳
+ */
+timestamp_t TransactionManager::assign_commit_timestamp(Transaction* txn) {
+  std::lock_guard<std::mutex> lock(latch_commit_ts_);
+  timestamp_t commit_ts = next_timestamp_.fetch_add(1);
+  txn->set_commit_ts(commit_ts);
+  last_commit_ts_.store(commit_ts);
+  return commit_ts;
+}
+
+/**
+ * @brief 标记版本为已提交状态
+ * @param rid 记录ID
+ * @param txn_id 事务ID
+ */
+void TransactionManager::MarkVersionCommitted(Rid rid, txn_id_t txn_id) {
+  // 实现标记版本为已提交的逻辑
+}
+
+/**
+ * @brief 清理已中止的版本
+ * @param rid 记录ID
+ * @param txn_id 事务ID
+ */
+void TransactionManager::CleanupAbortedVersion(Rid rid, txn_id_t txn_id) {
+  // 实现清理已中止版本的逻辑
+}
+
+/**
+ * @brief 检查版本是否可见
+ * @param undo_link undo链接
+ * @param undo_log undo日志
+ * @param read_view 读视图
+ * @param current_txn 当前事务
+ * @return bool 是否可见
+ */
+bool TransactionManager::IsVersionVisible(const UndoLink& undo_link, const UndoLog& undo_log, std::shared_ptr<ReadView> read_view, Transaction* current_txn) {
+  // 获取版本的事务ID
+  txn_id_t version_txn_id = undo_link.prev_txn_;
+  
+  // 检查版本时间戳
+  if (undo_log.ts_ == INVALID_TS) {
+    // 未提交的版本，只有创建该版本的事务自己可见
+    return (current_txn != nullptr && 
+            version_txn_id == current_txn->get_transaction_id());
+  }
+  
+  // 如果版本事务ID无效，说明是原始版本，可见
+  if (version_txn_id == INVALID_TXN_ID) {
+    return true;
+  }
+  
+  // 如果是当前事务自己的修改，始终可见
+  if (current_txn != nullptr && version_txn_id == current_txn->get_transaction_id()) {
+    return true;
+  }
+  
+  // 使用ReadView的标准可见性规则
+  if (read_view != nullptr) {
+    return read_view->IsVisible(version_txn_id);
+  }
+  
+  // 如果没有ReadView，默认可见（这种情况不应该发生在正常的MVCC中）
+  return true;
+}
+
+/**
+ * @brief 检查写写冲突
+ * @param rid 记录ID
+ * @param txn 事务指针
+ * @return bool 是否存在冲突
+ */
+bool TransactionManager::CheckWriteWriteConflict(Rid rid, Transaction* txn) {
+  auto version_link = GetVersionLink(rid);
+  if (!version_link.has_value()) {
+    return false; // 没有版本链，无冲突
+  }
+  
+  auto current_link = version_link.value().prev_;
+  if (current_link.prev_txn_ == INVALID_TXN_ID) {
+    return false; // 没有前一个版本，无冲突
+  }
+  
+  // 检查前一个版本的事务是否仍在运行
+  {
+    std::lock_guard<std::mutex> lock(active_txns_mutex_);
+    auto it = active_transaction_ids_.find(current_link.prev_txn_);
+    if (it != active_transaction_ids_.end() && current_link.prev_txn_ != txn->get_transaction_id()) {
+      return true; // 存在活跃的写写冲突
+    }
+  }
+  
+  return false;
+}
+
+/**
+ * @brief 验证事务
+ * @param txn 事务指针
+ * @return bool 验证是否成功
+ */
+bool TransactionManager::ValidateTransaction(Transaction* txn) {
+  auto write_set = txn->get_write_set();
+  
+  for (auto* write_record : *write_set) {
+    if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
+        write_record->GetWriteType() == WType::DELETE_TUPLE) {
+      
+      if (CheckWriteWriteConflict(write_record->GetRid(), txn)) {
+        return false; // 验证失败
+      }
+    }
+  }
+  
+  return true; // 验证成功
+}
+
+/**
+ * @brief 检查写写冲突
+ * @param tuple_ts 元组时间戳
+ * @param txn 事务指针
+ * @return bool 是否存在冲突
+ */
+auto TransactionManager::IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool {
+  // 比较提交时间戳和读时间戳
+  return tuple_ts > txn->get_start_ts();
 }
