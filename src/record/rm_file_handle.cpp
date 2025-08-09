@@ -245,16 +245,22 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
         auto undo_logs = mvcc_manager.get_undo_logs(
             rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
 
-        // 检查是否有其他事务的未提交版本
+        // 获取活跃事务集合用于冲突检测
+        auto active_txns = mvcc_manager.get_active_txns();
+        
+        // 检查是否有其他事务的未提交版本（写写冲突检测）
         for (const auto &log : undo_logs) {
-            if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+            // 如果有其他事务的未提交版本且该事务仍然活跃，发生写写冲突
+            if (log.txn_id_ != context->txn_->get_transaction_id() && 
+                log.ts_ == 0 && active_txns.count(log.txn_id_)) {
                 buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
                 throw TransactionAbortException(
                      context->txn_->get_transaction_id(),
                      AbortReason::DEADLOCK_PREVENTION);
             }
+            // 如果有其他事务已提交的版本且提交时间戳大于当前事务开始时间戳，也是冲突
             if (log.txn_id_ != context->txn_->get_transaction_id() &&
-                log.ts_ > context->txn_->get_start_ts()) {
+                log.ts_ > 0 && log.ts_ > context->txn_->get_start_ts()) {
                 buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
                 throw TransactionAbortException(
                      context->txn_->get_transaction_id(),
@@ -316,17 +322,23 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
         auto undo_logs = mvcc_manager.get_undo_logs(
             rid, fd_, UINT64_MAX, context->txn_->get_transaction_id());
 
-        // 检查是否有其他事务的未提交版本
+        // 获取活跃事务集合用于冲突检测
+        auto active_txns = mvcc_manager.get_active_txns();
+        
+        // 检查是否有其他事务的未提交版本（写写冲突检测）
         for (const auto &log : undo_logs) {
-            if (log.txn_id_ != context->txn_->get_transaction_id() && log.ts_ == 0) {
+            // 如果有其他事务的未提交版本且该事务仍然活跃，发生写写冲突
+            if (log.txn_id_ != context->txn_->get_transaction_id() && 
+                log.ts_ == 0 && active_txns.count(log.txn_id_)) {
                 delete[] original_data;
                 buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
                 throw TransactionAbortException(
                     context->txn_->get_transaction_id(),
                     AbortReason::DEADLOCK_PREVENTION);
             }
+            // 如果有其他事务已提交的版本且提交时间戳大于当前事务开始时间戳，也是冲突
             if (log.txn_id_ != context->txn_->get_transaction_id() &&
-                log.ts_ > context->txn_->get_start_ts()) {
+                log.ts_ > 0 && log.ts_ > context->txn_->get_start_ts()) {
                 delete[] original_data;
                 buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
                 throw TransactionAbortException(

@@ -119,15 +119,18 @@ void MVCCManager::rollback_transaction(txn_id_t txn_id)
         auto current = chain->head_;
         while (current && current->prev_version_) {
             if (current->prev_version_->txn_id_ == txn_id) {
-                current->prev_version_ = current->prev_version_->prev_version_;
+                // 保存要移除版本的下一个版本
+                auto version_to_remove = current->prev_version_;
+                current->prev_version_ = version_to_remove->prev_version_;
+                // 不需要手动删除，shared_ptr会自动管理内存
             } else {
                 current = current->prev_version_;
             }
         }
     }
     
-    // 从活跃事务集合中移除
-    active_txns_.erase(txn_id);
+    // 注意：不在这里移除活跃事务，由transaction_manager统一管理
+    // active_txns_.erase(txn_id); // 移除这行，避免重复清理
 }
 
 std::vector<std::pair<Rid, int>> MVCCManager::get_inserted_rids(txn_id_t txn_id)

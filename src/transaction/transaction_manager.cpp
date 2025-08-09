@@ -306,19 +306,19 @@ void TransactionManager::abort(Transaction *txn, LogManager *log_manager) {
     // 5 更新事务状态
     txn->set_state(TransactionState::ABORTED);
     
-    // 6 MVCC: 回滚事务的所有版本（在释放锁之后）
-    MVCCManager::get_instance().rollback_transaction(txn->get_transaction_id());
-    
-    // MVCC: 从活跃事务集合中移除
+    // 6 MVCC: 先从活跃事务集合中移除，这样其他事务就不会看到已回滚事务的版本
     MVCCManager::get_instance().remove_active_txn(txn->get_transaction_id());
-    
-    // MVCC: 从水印管理中移除事务
-    watermark_.RemoveTxn(txn->get_start_ts());
     
     // 从运行事务集合中移除
     std::unique_lock<std::mutex> lock(latch_);
     running_txns_.erase(txn->get_transaction_id());
     lock.unlock();
+    
+    // 然后回滚事务的所有版本
+    MVCCManager::get_instance().rollback_transaction(txn->get_transaction_id());
+    
+    // MVCC: 从水印管理中移除事务
+    watermark_.RemoveTxn(txn->get_start_ts());
     
     // 定期进行垃圾回收
     if (next_timestamp_ % 100 == 0) {
