@@ -651,6 +651,30 @@ Iid IxIndexHandle::leaf_begin() const {
 }
 
 /**
+ * @brief 检查唯一性约束
+ * @param key 要检查的键值
+ * @param transaction 事务指针
+ * @param rid 可选参数，如果发现重复键，返回对应的rid
+ * @return true表示键值唯一，false表示存在重复键
+ */
+bool IxIndexHandle::unique_check(const char *key, Transaction *transaction, Rid *rid) {
+    std::scoped_lock<std::mutex> lock(root_latch_);
+    auto [leaf, is_root_latched] = find_leaf_page(key, Operation::FIND, transaction);
+    int index = leaf->lower_bound(key);
+    bool ret = false;
+    
+    // 检查是否存在相同的key
+    if (index == leaf->get_size() || ix_compare(key, leaf->get_key(index), file_hdr_->col_types_, file_hdr_->col_lens_) != 0) {
+        ret = true;
+    } else if (rid != nullptr) {
+        *rid = *leaf->get_rid(index);
+    }
+    
+    buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+    return ret;
+}
+
+/**
  * @brief 获取一个指定结点
  *
  * @param page_no

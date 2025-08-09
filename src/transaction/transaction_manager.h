@@ -165,6 +165,17 @@ public:
   /** @brief 获取下一个时间戳 */
   timestamp_t GetNextTimestamp() { return next_timestamp_++; }
 
+  /** @brief 获取当前活跃事务ID列表 */
+  std::vector<txn_id_t> GetActiveTransactionIds() {
+    std::lock_guard<std::mutex> lock(latch_);
+    return std::vector<txn_id_t>(running_txns_.begin(), running_txns_.end());
+  }
+
+  /** @brief 获取下一个事务ID（不分配） */
+  txn_id_t GetNextTransactionId() const {
+    return next_txn_id_.load();
+  }
+
   struct PageVersionInfo {
     std::optional<UndoLink> undo_link_;
     std::optional<VersionUndoLink> version_link_;

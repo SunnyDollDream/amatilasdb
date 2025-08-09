@@ -15,17 +15,49 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "recovery/log_manager.h"
 #include "system/sm.h"
+#include "transaction/transaction_manager.h"
 #include <iostream>
+#include <cstring>
+
+
 
 
 class InsertExecutor : public AbstractExecutor {
-private:
-  TabMeta tab_;               // 表的元数据
-  std::vector<Value> values_; // 需要插入的数据
-  RmFileHandle *fh_;          // 表的数据文件句柄
-  std::string tab_name_;      // 表名称
-  Rid rid_; // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
-  SmManager *sm_manager_;
+   private:
+    TabMeta tab_;                   // 表的元数据
+    std::vector<Value> values_;     // 需要插入的数据
+    RmFileHandle *fh_;              // 表的数据文件句柄
+    std::string tab_name_;          // 表名称
+    Rid rid_;                       // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
+    SmManager *sm_manager_;
+    
+    /**
+     * @brief 检查删除写入冲突
+     * @param rid 冲突记录的rid
+     * @param record 要插入的记录
+     * @return true表示是删除写入冲突且记录可见，可以重用槽位
+     */
+    bool check_DeleteVision(Rid *rid, const RmRecord &record) {
+        bool ret = false;
+        auto read_view = context_->txn_->GetReadView(context_->txn_mgr_);
+        auto version_link = context_->txn_mgr_->GetVersionLink(*rid, tab_name_);
+        auto config_record = fh_->get_record(*rid, context_); // 获取冲突的记录
+        
+        // 没有版本链，可能是从磁盘中加载来的，没有被删除 || 版本链的最后一个记录类型不是删除 || 不是冲突记录
+        if (!version_link || !version_link->in_progress_ || 
+            strncmp(config_record->data, record.data, config_record->size) != 0) {
+            return ret;
+        }
+        
+        // 如果确实是冲突删除的记录，检查是否可见
+        ret = true;
+        if (!read_view->IsVisible(version_link->prev_.prev_txn_)) { // 如果不可见，直接throw异常
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), 
+                                          AbortReason::DEADLOCK_PREVENTION);
+        }
+        // 如果可见，没有必要增加新纪录
+        return ret;
+    }
 
 public:
   InsertExecutor(SmManager *sm_manager, const std::string &tab_name,

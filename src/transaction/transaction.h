@@ -21,6 +21,7 @@ See the Mulan PSL v2 for more details. */
 #include "common/common.h"
 #include "transaction/txn_defs.h"
 #include "record/rm_defs.h"
+#include "transaction/read_view.h"
 
 /** 表示此tuple的前一个版本的链接 */
 struct UndoLink {
@@ -134,8 +135,30 @@ class Transaction {
         return undo_logs_.size();
       }
 
+    // ReadView相关方法
+    std::shared_ptr<ReadView> GetReadView(class TransactionManager* txn_mgr);
+    std::shared_ptr<ReadView> CreateFreshReadView(class TransactionManager* txn_mgr);
+    void SetReadView(std::shared_ptr<ReadView> read_view) {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        read_view_ = read_view;
+        read_view_created_ = true;
+    }
+    bool HasReadView() const {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        return read_view_created_ && read_view_ != nullptr;
+    }
+    void ClearReadView() {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        read_view_.reset();
+        read_view_created_ = false;
+    }
+    std::shared_ptr<ReadView> GetCurrentReadView() const {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        return read_view_;
+    }
 
    private:
+    std::shared_ptr<ReadView> CreateReadView(class TransactionManager* txn_mgr);
     bool txn_mode_;                   // 用于标识当前事务为显式事务还是单条SQL语句的隐式事务
     TransactionState state_;          // 事务状态
     IsolationLevel isolation_level_;  // 事务的隔离级别，默认隔离级别为可串行化
@@ -159,4 +182,9 @@ class Transaction {
   std::vector<UndoLog> undo_logs_;
   /** 用于访问事务级撤销日志的锁。 */
   std::mutex latch_;
+  
+  /** ReadView相关成员 */
+  std::shared_ptr<ReadView> read_view_;     // 事务的ReadView
+  bool read_view_created_{false};           // 是否已创建ReadView
+  mutable std::mutex read_view_mutex_;      // 保护ReadView创建的互斥锁
 };

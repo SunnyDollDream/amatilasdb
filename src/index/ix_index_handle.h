@@ -207,6 +207,8 @@ class IxIndexHandle {
 
     Iid leaf_begin() const;
 
+    bool unique_check(const char *key, Transaction *transaction, Rid *rid = nullptr);
+
     int get_pages_num(){
         return file_hdr_->num_pages_;
     }
