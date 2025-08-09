@@ -70,6 +70,16 @@ public:
       }
     }
 
+    // 先获取表级排他锁，防止并发插入相同主键冲突
+    if (context_->lock_mgr_) {
+      bool table_lock_acquired =
+          context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd());
+      if (!table_lock_acquired) {
+        throw TransactionAbortException(context_->txn_->get_transaction_id(),
+                                        AbortReason::DEADLOCK_PREVENTION);
+      }
+    }
+
     // 唯一索引预检查
     std::cout << "[DEBUG] Starting unique index pre-check, number of indexes: "
               << tab_.indexes.size() << std::endl;
@@ -119,6 +129,17 @@ public:
           std::cout << "[DEBUG] Current transaction ID: " << context_->txn_->get_transaction_id() << std::endl;
           std::cout << "[DEBUG] Current transaction start_ts: " << context_->txn_->get_start_ts() << std::endl;
           
+          // 先尝试获取该记录的排他锁，防止并发冲突
+          if (context_->lock_mgr_) {
+            bool record_lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
+                context_->txn_, found_rid, fh_->GetFd());
+            if (!record_lock_acquired) {
+              delete[] key;
+              throw TransactionAbortException(context_->txn_->get_transaction_id(),
+                                              AbortReason::DEADLOCK_PREVENTION);
+            }
+          }
+          
           try {
             // 尝试获取记录，如果记录对当前事务不可见，get_record会抛出异常或返回空
             std::cout << "[DEBUG] Attempting to get_record for visibility check..." << std::endl;
@@ -161,7 +182,8 @@ public:
     
     reuse_slot:
     // 检查是否需要重用现有槽位
-    if (rid_.page_no != -1 && rid_.slot_no != -1) {
+    bool is_reusing_slot = (rid_.page_no != -1 && rid_.slot_no != -1);
+    if (is_reusing_slot) {
       // 重用现有槽位
       std::cout << "[DEBUG] Reusing existing slot at rid: (" << rid_.page_no << ", "
                 << rid_.slot_no << ")" << std::endl;
@@ -173,18 +195,8 @@ public:
     std::cout << "[DEBUG] Record inserted at rid: (" << rid_.page_no << ", "
               << rid_.slot_no << ")" << std::endl;
 
-    // 为MV2PL先获取表级意向排他锁
-    if (context_->lock_mgr_) {
-      bool table_lock_acquired =
-          context_->lock_mgr_->lock_IX_on_table(context_->txn_, fh_->GetFd());
-      if (!table_lock_acquired) {
-        throw TransactionAbortException(context_->txn_->get_transaction_id(),
-                                        AbortReason::DEADLOCK_PREVENTION);
-      }
-    }
-
-    // 为MV2PL获取行级排他锁
-    if (context_->lock_mgr_) {
+    // 为新分配的槽位获取行级排他锁（重用槽位的锁已在唯一性检查时获取）
+    if (context_->lock_mgr_ && !is_reusing_slot) {
       bool lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
           context_->txn_, rid_, fh_->GetFd());
       if (!lock_acquired) {
