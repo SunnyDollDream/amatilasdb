@@ -45,22 +45,23 @@ class InsertExecutor : public AbstractExecutor {
         context_ = context;
     };
 
-    bool check_DeleteVision(Rid *rid,const RmRecord &record) {//检查是否是删除写入冲突
+    bool check_DeleteVision(Rid *rid, const RmRecord &record) {
         bool ret = false;
         auto read_view = context_->txn_->GetReadView(txn_manager.get());
         auto version_link = txn_manager->GetVersionLink(*rid);
-        auto config_record = fh_->get_record(*rid, context_); // 获取冲突的记录
-        // 没有版本链，可能是从磁盘中加载来的，没有被删除 || 版本链的最后一个记录类型不是删除 || 不是冲突记录
-        if(!version_link || !version_link->last_is_deleted_ || strncmp(config_record->data, record.data, config_record->size) != 0){
+        auto config_record = fh_->get_record(*rid, context_);
+        
+        if(!version_link || !version_link->last_is_deleted_ || 
+           strncmp(config_record->data, record.data, config_record->size) != 0){
             return ret;
         }
-        //如果确实是冲突删除的记录，检查是否可见
+        
         ret = true;
-        if (!read_view->IsVisible(version_link->last_txn_id_)) { // 如果不可见，直接throw异常
+        if (!read_view->IsVisible(version_link->last_txn_id_)) {
             throw TransactionAbortException(context_->txn_->get_transaction_id(), 
-                                                    AbortReason::DEADLOCK_PREVENTION);
+                                          AbortReason::DEADLOCK_PREVENTION);
         }
-        // 如果可见，没有必要增加新纪录
+        
         return ret;
     }
 
@@ -108,13 +109,8 @@ class InsertExecutor : public AbstractExecutor {
                 }
                 std::cout << "[DEBUG] Built key for unique check " << idx_i << std::endl;
 
-                auto leaf_node = ih->find_leaf_page(key,Operation::FIND,context_->txn_).first;
-                std::cout << "[DEBUG] Found leaf page for unique check " << idx_i << std::endl;
-                
-                int idx = leaf_node->lower_bound(key);
-                std::cout << "[DEBUG] Got lower bound for unique check " << idx_i << ", idx: " << idx << std::endl;
-                
-                if(!(idx == leaf_node->get_size() || ix_compare(leaf_node->get_key(idx),key,leaf_node->file_hdr->col_types_,leaf_node->file_hdr->col_lens_)!=0)) {
+                // 使用unique_check方法进行唯一性检查
+                if (!ih->unique_check(key, context_->txn_)) {
                     delete[] key;
                     throw RMDBError("insert key not unique! --InsertExecutor::Next()");
                 }
@@ -132,6 +128,18 @@ class InsertExecutor : public AbstractExecutor {
         std::cout << "[DEBUG] Inserting record into file" << std::endl;
         rid_ = fh_->insert_record(rec.data, context_);
         std::cout << "[DEBUG] Record inserted at rid: (" << rid_.page_no << ", " << rid_.slot_no << ")" << std::endl;
+        
+        // MVCC: 检查是否存在已删除的记录需要重新插入
+        if (txn_manager != nullptr) {
+            // 检查删除可见性
+            if (check_DeleteVision(&rid_, rec)) {
+                // 如果存在已删除的记录，需要进行写写冲突检测
+                if (txn_manager->CheckWriteWriteConflict(rid_, context_->txn_)) {
+                    throw TransactionAbortException(context_->txn_->get_transaction_id(), 
+                                                AbortReason::DEADLOCK_PREVENTION);
+                }
+            }
+        }
         
         // 为MV2PL先获取表级意向排他锁
         if (context_->lock_mgr_) {
@@ -168,6 +176,33 @@ class InsertExecutor : public AbstractExecutor {
                 lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&insert_log);
                 context_->txn_->set_prev_lsn(lsn);
                 std::cout << "[DEBUG] Log added to buffer successfully" << std::endl;
+            }
+            
+            // MVCC: 创建撤销日志
+            if (txn_manager != nullptr) {
+                UndoLog undo_log;
+                undo_log.is_deleted_ = false;  // INSERT操作不是删除
+                
+                // 所有字段都被"修改"了（因为记录是新插入的）
+                undo_log.modified_fields_.resize(tab_.cols.size(), true);
+                
+                auto current_version = txn_manager->GetVersionLink(rid_);
+                if (current_version.has_value()) {
+                    undo_log.prev_version_ = current_version->prev_;
+                } else {
+                    undo_log.prev_version_ = UndoLink{};
+                }
+                
+                undo_log.tuple_test_ = nullptr;  // 插入前没有记录
+                undo_log.tuple_last_ = new RmRecord(rec);  // 保存插入的记录
+                undo_log.ts_ = INVALID_TS;
+                
+                // 添加撤销日志到事务
+                UndoLink undo_link = context_->txn_->AppendUndoLog(std::move(undo_log));
+                
+                // 更新版本链
+                VersionUndoLink version_link{undo_link, false, context_->txn_->get_transaction_id(), false};  // last_is_deleted = false
+                txn_manager->UpdateVersionLink(rid_, version_link);
             }
         }
 

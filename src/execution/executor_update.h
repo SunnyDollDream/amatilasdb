@@ -16,6 +16,9 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 #include "recovery/log_manager.h"
+#include "transaction/transaction_manager.h"
+
+extern std::unique_ptr<TransactionManager> txn_manager;
 
 class UpdateExecutor : public AbstractExecutor {
 private:
@@ -58,33 +61,42 @@ public:
         }
         RmRecord old_rec;
         RmRecord new_rec;
-        // 为MV2PL先获取表级意向排他锁
-        if (context_->lock_mgr_) {
-            bool table_lock_acquired = context_->lock_mgr_->lock_IX_on_table(
-                context_->txn_, fh_->GetFd());
-            if (!table_lock_acquired) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
-        }
         
         for (auto &rid: rids_) {
-            // 为MV2PL获取行级排他锁
-            if (context_->lock_mgr_) {
-                bool lock_acquired = context_->lock_mgr_->lock_exclusive_on_record(
-                    context_->txn_, rid, fh_->GetFd());
-                if (!lock_acquired) {
-                    throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-                }
-            }
-            
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
+            
+            // Check record visibility using ReadView
+             auto read_view = context_->txn_->GetReadView(txn_manager.get());
+             auto version_link = txn_manager->GetVersionLink(rid);
+             
+             if (version_link && !read_view->IsVisible(version_link->last_txn_id_)) {
+                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+             }
+             
+             // Check for write-write conflicts
+             if (version_link && version_link->last_txn_id_ > read_view->creator_trx_id_) {
+                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+             }
 
             auto rec = fh_->get_record(rid, context_);
             old_rec = *rec;
+            
+            // Track which fields are modified
+            std::vector<bool> modified_fields(tab_.cols.size(), false);
+            
             // 生成新记录（保留字段更新逻辑）
             for (auto &set: set_clauses_) {
                 auto col = tab_.get_col(set.lhs.col_name);
+                
+                // Mark field as modified
+                for (size_t i = 0; i < tab_.cols.size(); ++i) {
+                    if (tab_.cols[i].name == set.lhs.col_name) {
+                        modified_fields[i] = true;
+                        break;
+                    }
+                }
+                
                 if (!set.is_add && !set.is_subtract && !set.is_multiply && !set.is_divide) {
                     memcpy(rec->data + col->offset, set.rhs.raw->data, col->len);
                 } else if (set.is_add) {
@@ -132,23 +144,6 @@ public:
                 }
             }
             new_rec = *rec;
-            // 如果有事务，将原始记录保存到write_set中并记录日志
-            if (context_->txn_ != nullptr) {
-                WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
-                context_->txn_->append_write_record(write_record);
-
-                // 记录UPDATE日志
-                if (context_->log_mgr_ != nullptr) {
-                    printf("[DEBUG] Creating UPDATE log for table: %s\n", tab_name_.c_str());
-                    RmRecord new_record(rec->size, rec->data);
-                    UpdateLogRecord update_log(context_->txn_->get_transaction_id(), *original_rec, new_record, rid, tab_name_, context_->txn_->get_prev_lsn());
-                    printf("[DEBUG] Created UpdateLogRecord\n");
-                    lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
-                    printf("[DEBUG] Added UPDATE log to buffer, LSN: %d\n", lsn);
-                    context_->txn_->set_prev_lsn(lsn);
-                    printf("[DEBUG] Set prev_lsn for transaction\n");
-                }
-            }
 
             // 唯一索引预检查
             for(auto & index : tab_.indexes) {
@@ -170,6 +165,19 @@ public:
                 delete[] old_key;
                 delete[] new_key;
             }
+            
+            // 记录UPDATE日志
+            if (context_->log_mgr_ != nullptr) {
+                printf("[DEBUG] Creating UPDATE log for table: %s\n", tab_name_.c_str());
+                RmRecord new_record(rec->size, rec->data);
+                UpdateLogRecord update_log(context_->txn_->get_transaction_id(), *original_rec, new_record, rid, tab_name_, context_->txn_->get_prev_lsn());
+                printf("[DEBUG] Created UpdateLogRecord\n");
+                lsn_t lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
+                printf("[DEBUG] Added UPDATE log to buffer, LSN: %d\n", lsn);
+                context_->txn_->set_prev_lsn(lsn);
+                printf("[DEBUG] Set prev_lsn for transaction\n");
+            }
+            
             for(auto &index: tab_.indexes) {
                 auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
                 char old_key[index.col_tot_len];
@@ -185,7 +193,37 @@ public:
                     ih->insert_entry(new_key, rid, context_->txn_);
                 }
             }
-            // 更新记录（仅保留基础数据写入）
+            
+            // Create WriteRecord for transaction rollback support
+            WriteRecord* write_record = new WriteRecord(WType::UPDATE_TUPLE, tab_name_, rid, *original_rec);
+            context_->txn_->append_write_record(write_record);
+            
+            // Create UndoLog for MVCC
+            UndoLog undo_log;
+            undo_log.is_deleted_ = false;
+            undo_log.modified_fields_ = modified_fields;
+            
+            // 保存修改前的记录
+            undo_log.tuple_test_ = new RmRecord(*original_rec);
+            // 保存修改后的记录
+            undo_log.tuple_last_ = new RmRecord(new_rec);
+            undo_log.ts_ = INVALID_TS;
+            
+            auto current_version = txn_manager->GetVersionLink(rid);
+            if (current_version.has_value()) {
+                undo_log.prev_version_ = current_version->prev_;
+            } else {
+                undo_log.prev_version_ = UndoLink{};
+            }
+            
+            // 添加撤销日志到事务
+            UndoLink undo_link = context_->txn_->AppendUndoLog(std::move(undo_log));
+            
+            // 更新版本链
+             VersionUndoLink new_version_link{undo_link, false, context_->txn_->get_transaction_id(), false};
+             txn_manager->UpdateVersionLink(rid, new_version_link);
+            
+            // 更新记录
             fh_->update_record(rid, rec->data, context_);
         }
         return nullptr;

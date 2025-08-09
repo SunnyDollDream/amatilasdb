@@ -741,7 +741,37 @@ void TransactionManager::MarkVersionCommitted(Rid rid, txn_id_t txn_id) {
  * @param txn_id 事务ID
  */
 void TransactionManager::CleanupAbortedVersion(Rid rid, txn_id_t txn_id) {
-  // 实现清理已中止版本的逻辑
+  // 获取当前版本链
+  auto current_version_link = GetVersionLink(rid);
+  if (!current_version_link.has_value()) {
+    return; // 没有版本链，无需清理
+  }
+  
+  // 如果最新版本就是要清理的事务创建的，需要恢复到前一个版本
+  if (current_version_link->last_txn_id_ == txn_id) {
+    // 获取前一个版本的信息
+    auto current_undo_link = current_version_link->prev_;
+    if (current_undo_link.IsValid()) {
+      auto undo_log_opt = GetUndoLogOptional(current_undo_link);
+      if (undo_log_opt.has_value()) {
+        // 恢复到前一个版本
+        VersionUndoLink prev_version_link;
+        prev_version_link.prev_ = undo_log_opt->prev_version_;
+        prev_version_link.in_progress_ = false;
+        prev_version_link.last_txn_id_ = current_undo_link.prev_txn_;
+        prev_version_link.last_is_deleted_ = undo_log_opt->is_deleted_;
+        
+        UpdateVersionLink(rid, prev_version_link);
+      } else {
+        // 如果没有前一个版本，清除版本链
+        UpdateVersionLink(rid, std::nullopt);
+      }
+    } else {
+      // 没有前一个版本，清除版本链
+      UpdateVersionLink(rid, std::nullopt);
+    }
+  }
+  // 如果不是最新版本，版本链中的中间版本会在垃圾回收时处理
 }
 
 /**
@@ -961,7 +991,9 @@ bool TransactionManager::cleanup_transaction_completely(txn_id_t txn_id, timesta
  * @param is_immediate 是否为立即清理
  */
 void TransactionManager::cleanup_transaction_version_references(txn_id_t txn_id, timestamp_t watermark, bool is_immediate) {
-  // 实现版本链引用清理逻辑
+    // 清理版本链中对该事务的引用
+    // 这里可以实现更复杂的版本链清理逻辑
+    // 目前暂时留空，因为版本链的清理主要在CleanupAbortedVersion中处理
 }
 
 /**
@@ -971,8 +1003,39 @@ void TransactionManager::cleanup_transaction_version_references(txn_id_t txn_id,
  * @param is_immediate 是否为立即清理
  */
 void TransactionManager::cleanup_transaction_memory(Transaction* txn, timestamp_t watermark, bool is_immediate) {
-  // 清理undo logs
-  txn->GetUndoLogs().clear();
+    size_t undo_log_num = txn->GetUndoLogNum();
+    // int cleaned_count = 0;
+    
+    for (size_t i = 0; i < undo_log_num; i++) {
+        auto undo_log = txn->GetUndoLog(i);
+        
+        bool should_clean = false;
+        
+        if (is_immediate) {
+            // 立即清理：清理所有INSERT undo logs
+            should_clean = (!undo_log.prev_version_.IsValid() && !undo_log.is_deleted_);
+        } else {
+            // 延迟清理：只清理安全的undo logs
+            should_clean = (undo_log.ts_ != INVALID_TS && undo_log.ts_ < watermark);
+        }
+        
+        if (should_clean) {
+             // 清理undo log中的内存数据
+             auto modified_log = undo_log;
+             if (modified_log.tuple_test_ != nullptr) {
+                 delete modified_log.tuple_test_;
+                 modified_log.tuple_test_ = nullptr;
+             }
+             if (modified_log.tuple_last_ != nullptr) {
+                 delete modified_log.tuple_last_;
+                 modified_log.tuple_last_ = nullptr;
+             }
+             txn->ModifyUndoLog(i, modified_log);
+             // cleaned_count++;
+         }
+    }
+    
+    // std::cout << "Cleaned " << cleaned_count << "/" << undo_log_num << " undo logs for transaction " << txn_id << std::endl;
 }
 
 /**
@@ -981,21 +1044,119 @@ void TransactionManager::cleanup_transaction_memory(Transaction* txn, timestamp_
  * @param watermark 水位线时间戳
  */
 void TransactionManager::perform_transaction_physical_deletes(Transaction* txn, timestamp_t watermark) {
-  auto write_set = txn->get_write_set();
-  
-  for (auto* write_record : *write_set) {
-    if (write_record->GetWriteType() == WType::DELETE_TUPLE) {
-      perform_physical_delete_for_record(write_record);
+    txn_id_t txn_id = txn->get_transaction_id();
+    // std::cout << "Performing physical deletes for transaction " << txn_id << std::endl;
+    
+    // 按表分组DELETE操作
+    std::unordered_map<std::string, std::vector<WriteRecord*>> deletes_by_table;
+    
+    auto write_set = txn->get_write_set();
+    for (auto& write_record : *write_set) {
+        if (write_record->GetWriteType() == WType::DELETE_TUPLE) {
+            // 检查对应的undo log是否可以安全删除
+            bool can_delete = false;
+            size_t undo_log_num = txn->GetUndoLogNum();
+            
+            for (size_t i = 0; i < undo_log_num; i++) {
+                auto undo_log = txn->GetUndoLog(i);
+                if (undo_log.is_deleted_ && 
+                    undo_log.ts_ != INVALID_TS && 
+                    undo_log.ts_ < watermark) {
+                    can_delete = true;
+                    break;
+                }
+            }
+            
+            if (can_delete) {
+                deletes_by_table[write_record->GetTableName()].push_back(write_record);
+            }
+        }
     }
-  }
+    
+    // 按表执行批量删除
+    size_t total_physical_deletes = 0;
+    size_t total_failed_deletes = 0;
+    
+    for (const auto& table_pair : deletes_by_table) {
+        const std::string& table_name = table_pair.first;
+        const auto& delete_records = table_pair.second;
+        
+        try {
+            auto result = perform_batch_physical_deletes(table_name, delete_records);
+            total_physical_deletes += result.first;
+            total_failed_deletes += result.second;
+            
+        } catch (const std::exception& e) {
+            std::cerr << "Batch physical delete failed for table " << table_name 
+                      << ": " << e.what() << std::endl;
+            total_failed_deletes += delete_records.size();
+        }
+    }
+    
+    // std::cout << "Performed " << total_physical_deletes << " physical deletes, " << total_failed_deletes << " failed for transaction " << txn_id << std::endl;
 }
 
 /**
  * @brief 为单个记录执行物理删除
  * @param write_record 删除操作的写记录
  */
-void TransactionManager::perform_physical_delete_for_record(WriteRecord* write_record) {
-  // 实现物理删除逻辑
+std::pair<size_t, size_t> TransactionManager::perform_batch_physical_deletes(
+    const std::string& table_name, 
+    const std::vector<WriteRecord*>& delete_records) {
+    
+    // std::cout << "Batch deleting " << delete_records.size() << " records from table: " << table_name << std::endl;
+    
+    size_t successful_deletes = 0;
+    size_t failed_deletes = 0;
+    
+    // 获取表元数据
+    auto table_meta = sm_manager_->db_.get_table(table_name);
+    auto fh = sm_manager_->fhs_.at(table_name).get();
+    
+    // 为每个记录执行删除
+    for (WriteRecord* write_record : delete_records) {
+        const Rid& rid = write_record->GetRid();
+        
+        // 检查记录是否存在
+        bool record_exists = true;
+        try {
+            auto record = fh->get_record(rid, nullptr);
+        } catch (const std::exception&) {
+            record_exists = false;
+        }
+        
+        if (record_exists) {
+            // 删除索引项
+            for (size_t i = 0; i < table_meta.indexes.size(); ++i) {
+                const auto& index = table_meta.indexes[i];
+                auto ih = sm_manager_->ihs_.at(
+                    sm_manager_->get_ix_manager()->get_index_name(table_name, index.cols)).get();
+                
+                char* key = new char[index.col_tot_len];
+                int offset = 0;
+                for (int j = 0; j < index.col_num; ++j) {
+                    memcpy(key + offset, 
+                            write_record->GetRecord().data + index.cols[j].offset, 
+                            index.cols[j].len);
+                    offset += index.cols[j].len;
+                }
+                ih->delete_entry(key, nullptr);
+                delete[] key;
+            }
+            
+            // 删除数据记录
+            fh->delete_record(rid, nullptr);
+            successful_deletes++;
+            
+        } else {
+            // 记录已不存在，视为成功
+            successful_deletes++;
+        }
+    } 
+    
+    // std::cout << "Batch delete completed for table " << table_name << ": " << successful_deletes << " successful, " << failed_deletes << " failed" << std::endl;
+    
+    return {successful_deletes, failed_deletes};
 }
 
 /**

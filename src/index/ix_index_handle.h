@@ -180,6 +180,21 @@ class IxIndexHandle {
     std::pair<IxNodeHandle *, bool> find_leaf_page(const char *key, Operation operation, Transaction *transaction,
                                                  bool find_first = false);
 
+    bool unique_check(const char *key, Transaction *transaction, Rid *rid = nullptr) {
+        std::scoped_lock<std::mutex> lock(root_latch_);
+        auto[leaf, is_root_latched] = find_leaf_page(key, Operation::FIND, transaction);
+        int index = leaf->lower_bound(key);
+        bool ret = false;
+        //检查是否存在相同的key
+        if(index == leaf->get_size() || ix_compare(key, leaf->get_key(index), file_hdr_->col_types_, file_hdr_->col_lens_) != 0){
+            ret = true;
+        } else if (rid != nullptr) {
+            *rid = *leaf->get_rid(index);
+        }
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        return ret;
+    }
+
     // for insert
     page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction);
 
