@@ -676,9 +676,11 @@ TransactionManager::TupleVisibilityResult TransactionManager::GetTupleVisibility
       result.is_visible = true;
       
       // 找到可见版本，返回完整记录
-       if (undo_log.tuple_test_ != nullptr) {
-         result.visible_record = RmRecord(*undo_log.tuple_test_);
-       }
+      if (undo_log.tuple_last_ != nullptr) {
+        result.visible_record = RmRecord(*undo_log.tuple_last_);
+      } else if (undo_log.tuple_test_ != nullptr) {
+        result.visible_record = RmRecord(*undo_log.tuple_test_);
+      }
       return result;
     }
     
@@ -704,10 +706,15 @@ TransactionManager::TupleVisibilityResult TransactionManager::GetTupleVisibility
  * @return timestamp_t 分配的读时间戳
  */
 timestamp_t TransactionManager::assign_read_timestamp(Transaction* txn) {
-  timestamp_t read_ts = next_timestamp_.fetch_add(1);
-  txn->set_start_ts(read_ts);
+  // 读时间戳设置为最后一次提交的时间戳
+  // 这保证事务只能看到在其开始之前已提交的数据
+  std::unique_lock<std::mutex> lock(latch_commit_ts_);
+  timestamp_t read_ts = last_commit_ts_.load();
   
-  // 将读时间戳加入水位线管理
+  // 设置事务的读时间戳
+  txn->set_read_ts(read_ts);
+  
+  // 将事务添加到水位线跟踪中
   running_txns_.AddTxn(read_ts);
   
   return read_ts;
@@ -719,10 +726,22 @@ timestamp_t TransactionManager::assign_read_timestamp(Transaction* txn) {
  * @return timestamp_t 分配的提交时间戳
  */
 timestamp_t TransactionManager::assign_commit_timestamp(Transaction* txn) {
-  std::lock_guard<std::mutex> lock(latch_commit_ts_);
+  std::unique_lock<std::mutex> lock(latch_commit_ts_);
+  // 分配递增的提交时间戳
   timestamp_t commit_ts = next_timestamp_.fetch_add(1);
+  
+  // 设置事务的提交时间戳
   txn->set_commit_ts(commit_ts);
+  
+  // 更新最后提交时间戳
   last_commit_ts_.store(commit_ts);
+  
+  // 从水位线跟踪中移除事务
+  running_txns_.RemoveTxn(txn->get_read_ts());
+  
+  // 更新水位线的提交时间戳
+  running_txns_.UpdateCommitTs(commit_ts);
+  
   return commit_ts;
 }
 
@@ -783,33 +802,16 @@ void TransactionManager::CleanupAbortedVersion(Rid rid, txn_id_t txn_id) {
  * @return bool 是否可见
  */
 bool TransactionManager::IsVersionVisible(const UndoLink& undo_link, const UndoLog& undo_log, std::shared_ptr<ReadView> read_view, Transaction* current_txn) {
-  // 获取版本的事务ID
-  txn_id_t version_txn_id = undo_link.prev_txn_;
-  
-  // 检查版本时间戳
-  if (undo_log.ts_ == INVALID_TS) {
-    // 未提交的版本，只有创建该版本的事务自己可见
-    return (current_txn != nullptr && 
-            version_txn_id == current_txn->get_transaction_id());
-  }
-  
-  // 如果版本事务ID无效，说明是原始版本，可见
-  if (version_txn_id == INVALID_TXN_ID) {
-    return true;
-  }
-  
-  // 如果是当前事务自己的修改，始终可见
-  if (current_txn != nullptr && version_txn_id == current_txn->get_transaction_id()) {
-    return true;
-  }
-  
-  // 使用ReadView的标准可见性规则
-  if (read_view != nullptr) {
-    return read_view->IsVisible(version_txn_id);
-  }
-  
-  // 如果没有ReadView，默认可见（这种情况不应该发生在正常的MVCC中）
-  return true;
+    // 检查版本时间戳
+    if (undo_log.ts_ == INVALID_TS) {
+        // 未提交的版本，只有创建该版本的事务自己可见
+        txn_id_t creator_txn_id = undo_link.prev_txn_;
+        return (current_txn != nullptr && 
+                creator_txn_id == current_txn->get_transaction_id());
+    }
+
+    // 使用ReadView的标准可见性规则
+    return read_view->IsVisible(undo_link.prev_txn_);
 }
 
 /**
@@ -819,26 +821,36 @@ bool TransactionManager::IsVersionVisible(const UndoLink& undo_link, const UndoL
  * @return bool 是否存在冲突
  */
 bool TransactionManager::CheckWriteWriteConflict(Rid rid, Transaction* txn) {
-  auto version_link = GetVersionLink(rid);
-  if (!version_link.has_value()) {
-    return false; // 没有版本链，无冲突
-  }
-  
-  auto current_link = version_link.value().prev_;
-  if (current_link.prev_txn_ == INVALID_TXN_ID) {
-    return false; // 没有前一个版本，无冲突
-  }
-  
-  // 检查前一个版本的事务是否仍在运行
-  {
-    std::lock_guard<std::mutex> lock(active_txns_mutex_);
-    auto it = active_transaction_ids_.find(current_link.prev_txn_);
-    if (it != active_transaction_ids_.end() && current_link.prev_txn_ != txn->get_transaction_id()) {
-      return true; // 存在活跃的写写冲突
+    // 获取记录的最新版本链
+    auto version_link = GetVersionLink(rid);
+    if (!version_link.has_value()) {
+        return false;  // 没有版本链，没有冲突
     }
-  }
-  
-  return false;
+    
+    // 获取最新版本的撤销日志
+    auto latest_undo_log_opt = GetUndoLogOptional(version_link->prev_);
+    if (!latest_undo_log_opt.has_value()) {
+        return false;  // 无法获取最新版本，假设没有冲突
+    }
+    
+    const auto& latest_undo_log = *latest_undo_log_opt;
+    
+    // 情况1：最新版本属于未提交的其他事务
+    if (latest_undo_log.ts_ == INVALID_TS) {
+        // 检查是否是其他事务创建的版本
+        if (version_link->prev_.prev_txn_ != txn->get_transaction_id()) {
+            // 检查创建该版本的事务是否仍然活跃
+            Transaction* creator_txn = get_transaction(version_link->prev_.prev_txn_);
+            if (creator_txn != nullptr && creator_txn->get_state() == TransactionState::GROWING) {
+                return true;  // 存在未提交的写写冲突
+            }
+        }
+        return false;  // 是当前事务的版本或创建者已不活跃
+    }
+    
+    // 情况2：使用IsWriteWriteConflict检查时间戳冲突
+    // 已提交版本的提交时间戳 > 当前事务的读时间戳
+    return IsWriteWriteConflict(latest_undo_log.ts_, txn);
 }
 
 /**
@@ -869,34 +881,55 @@ bool TransactionManager::ValidateTransaction(Transaction* txn) {
  * @return bool 是否存在冲突
  */
 auto TransactionManager::IsWriteWriteConflict(timestamp_t tuple_ts, Transaction *txn) -> bool {
-  // 比较提交时间戳和读时间戳
-  return tuple_ts > txn->get_start_ts();
+    // 如果元组时间戳无效，说明是未提交的版本，需要进一步检查
+    if (tuple_ts == INVALID_TS) {
+        return false;  // 这种情况应该在CheckWriteWriteConflict中处理
+    }
+    
+    // MVCC核心冲突检测规则：
+    // 如果元组的提交时间戳 > 事务的读时间戳，则存在写写冲突
+    // 这意味着在当前事务开始读取后，有其他事务修改并提交了该元组
+    return tuple_ts > txn->get_read_ts();
 }
 
 /**
- * @brief 事务提交时的清理操作
- * @param txn 事务指针
+ * @brief 提交时的事务清理策略
+ * @param txn 已提交的事务
  */
 void TransactionManager::cleanup_transaction_on_commit(Transaction* txn) {
-  // 根据事务的写操作类型进行分类清理
-  auto write_set = txn->get_write_set();
-  bool has_update_or_delete = false;
-  
-  for (auto* write_record : *write_set) {
-    if (write_record->GetWriteType() == WType::UPDATE_TUPLE || 
-        write_record->GetWriteType() == WType::DELETE_TUPLE) {
-      has_update_or_delete = true;
-      break;
+    // 分析事务的undo log类型
+    size_t insert_undo_count = 0;
+    size_t update_undo_count = 0;
+    bool has_delete_operations = false;
+    
+    size_t undo_log_num = txn->GetUndoLogNum();
+    for (size_t i = 0; i < undo_log_num; i++) {
+        auto undo_log = txn->GetUndoLog(i);
+        
+        if (undo_log.is_deleted_) {
+            has_delete_operations = true;
+            update_undo_count++;
+        } else {
+            // 检查是否为纯INSERT操作（没有前一个版本）
+            if (!undo_log.prev_version_.IsValid() && undo_log.tuple_test_ == nullptr) {
+                insert_undo_count++;
+            } else {
+                update_undo_count++;
+            }
+        }
     }
-  }
-  
-  if (has_update_or_delete) {
-    // 有UPDATE/DELETE操作，需要延迟清理
-    mark_transaction_for_delayed_cleanup(txn->get_transaction_id());
-  } else {
-    // 只有INSERT操作，可以立即清理
-    mark_transaction_for_immediate_cleanup(txn->get_transaction_id());
-  }
+    
+    // 根据MySQL InnoDB的策略：
+    // 1. Insert undo log可以立即清理（只对当前事务可见）
+    // 2. Update/Delete undo log需要等待purge线程处理
+    
+    if (insert_undo_count > 0 && update_undo_count == 0) {
+        // 纯INSERT事务，可以立即清理
+        mark_transaction_for_immediate_cleanup(txn->get_transaction_id());
+    } else if (update_undo_count > 0) {
+        // 包含UPDATE/DELETE操作，需要延迟清理
+        mark_transaction_for_delayed_cleanup(txn->get_transaction_id());
+    }
 }
 
 /**

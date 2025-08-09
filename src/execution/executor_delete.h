@@ -116,7 +116,8 @@ public:
             txn_manager->get_delete_write_conflicts()->insert({old_record, context_->txn_->get_transaction_id()});
             
             // 11. 实际删除记录（标记删除）
-            fh_->delete_record(rid, context_);
+            // 注释掉物理删除，MVCC环境下只进行逻辑删除
+            // fh_->delete_record(rid, context_);
         }
         return nullptr;
     }

@@ -66,18 +66,16 @@ public:
             // 先获取原始记录用于事务回滚
             auto original_rec = fh_->get_record(rid, context_);
             
-            // Check record visibility using ReadView
-             auto read_view = context_->txn_->GetReadView(txn_manager.get());
-             auto version_link = txn_manager->GetVersionLink(rid);
-             
-             if (version_link && !read_view->IsVisible(version_link->last_txn_id_)) {
-                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-             }
-             
-             // Check for write-write conflicts
-             if (version_link && version_link->last_txn_id_ > read_view->creator_trx_id_) {
-                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-             }
+            // 使用标准的GetTupleVisibility方法检查可见性
+            auto visibility = txn_manager->GetTupleVisibility(rid, context_->txn_, tab_name_);
+            if (visibility == TransactionManager::TupleVisibility::INVISIBLE) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+            
+            // 检查写写冲突
+            if (txn_manager->CheckWriteWriteConflict(rid, context_->txn_)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
 
             auto rec = fh_->get_record(rid, context_);
             old_rec = *rec;

@@ -46,23 +46,24 @@ class InsertExecutor : public AbstractExecutor {
     };
 
     bool check_DeleteVision(Rid *rid, const RmRecord &record) {
-        bool ret = false;
-        auto read_view = context_->txn_->GetReadView(txn_manager.get());
         auto version_link = txn_manager->GetVersionLink(*rid);
-        auto config_record = fh_->get_record(*rid, context_);
-        
-        if(!version_link || !version_link->last_is_deleted_ || 
-           strncmp(config_record->data, record.data, config_record->size) != 0){
-            return ret;
+        if (!version_link || !version_link->last_is_deleted_) {
+            return false;  // 没有版本链或最后操作不是删除
         }
         
-        ret = true;
-        if (!read_view->IsVisible(version_link->last_txn_id_)) {
+        auto config_record = fh_->get_record(*rid, context_);
+        if (strncmp(config_record->data, record.data, config_record->size) != 0) {
+            return false;  // 记录内容不匹配
+        }
+        
+        // 使用标准的GetTupleVisibility方法检查可见性
+        auto visibility = txn_manager->GetTupleVisibility(*rid, context_->txn_, tab_name_);
+        if (visibility == TransactionManager::TupleVisibility::INVISIBLE) {
             throw TransactionAbortException(context_->txn_->get_transaction_id(), 
                                           AbortReason::DEADLOCK_PREVENTION);
         }
         
-        return ret;
+        return true;
     }
 
     std::unique_ptr<RmRecord> Next() override {
