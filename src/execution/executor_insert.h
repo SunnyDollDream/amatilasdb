@@ -70,10 +70,10 @@ public:
       }
     }
 
-    // 先获取表级排他锁，防止并发插入相同主键冲突
+    // 为MV2PL先获取表级意向排他锁
     if (context_->lock_mgr_) {
       bool table_lock_acquired =
-          context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd());
+          context_->lock_mgr_->lock_IX_on_table(context_->txn_, fh_->GetFd());
       if (!table_lock_acquired) {
         throw TransactionAbortException(context_->txn_->get_transaction_id(),
                                         AbortReason::DEADLOCK_PREVENTION);
