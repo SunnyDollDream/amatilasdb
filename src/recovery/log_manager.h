@@ -28,9 +28,15 @@ enum LogType : int {
   CREATE_INDEX,
   DROP_INDEX
 };
-static std::string LogTypeStr[] = {
-    "UPDATE", "INSERT", "DELETE",           "BEGIN",
-    "COMMIT", "ABORT",  "STATIC_CHECKPOINT", "CREATE_INDEX", "DROP_INDEX"};
+static std::string LogTypeStr[] = {"UPDATE",
+                                   "INSERT",
+                                   "DELETE",
+                                   "BEGIN",
+                                   "COMMIT",
+                                   "ABORT",
+                                   "STATIC_CHECKPOINT",
+                                   "CREATE_INDEX",
+                                   "DROP_INDEX"};
 
 class LogRecord {
 public:
@@ -151,11 +157,9 @@ public:
     log_tid_ = INVALID_TXN_ID;
     prev_lsn_ = INVALID_LSN;
   }
-  
-  ~InsertLogRecord() {
-    std::cout << "[DEBUG] InsertLogRecord destructor called" << std::endl;
-  }
-  
+
+  ~InsertLogRecord() {}
+
   InsertLogRecord(txn_id_t txn_id, RmRecord &insert_value, Rid &rid,
                   std::string &table_name, lsn_t prev_lsn) {
     log_type_ = LogType::INSERT;
@@ -165,9 +169,8 @@ public:
     table_name_ = table_name;
     rid_ = rid;
     // 在构造函数体内进行深拷贝，确保数据安全
-    std::cout << "[DEBUG] InsertLogRecord constructor: copying RmRecord" << std::endl;
-    insert_value_ = insert_value;  // 使用拷贝赋值运算符进行深拷贝
-    std::cout << "[DEBUG] InsertLogRecord constructor: RmRecord copied successfully" << std::endl;
+
+    insert_value_ = insert_value; // 使用拷贝赋值运算符进行深拷贝
 
     log_tot_len_ = LOG_HEADER_SIZE + sizeof(rid_) + sizeof(int) +
                    table_name_.size() + sizeof(int) + insert_value_.size;
@@ -193,17 +196,19 @@ public:
     int insert_value_size = insert_value_.size;
     memcpy(dest + offset, &insert_value_size, sizeof(int));
     offset += sizeof(int);
-    
+
     // 添加安全检查
     if (insert_value_.data == nullptr) {
-        std::cout << "[ERROR] insert_value_.data is nullptr in serialize!" << std::endl;
-        throw std::runtime_error("insert_value_.data is nullptr");
+      std::cout << "[ERROR] insert_value_.data is nullptr in serialize!"
+                << std::endl;
+      throw std::runtime_error("insert_value_.data is nullptr");
     }
     if (insert_value_size <= 0) {
-        std::cout << "[ERROR] insert_value_size <= 0: " << insert_value_size << std::endl;
-        throw std::runtime_error("invalid insert_value_size");
+      std::cout << "[ERROR] insert_value_size <= 0: " << insert_value_size
+                << std::endl;
+      throw std::runtime_error("invalid insert_value_size");
     }
-    
+
     memcpy(dest + offset, insert_value_.data, insert_value_size);
   }
   // 从src中反序列化出一条Insert日志记录
@@ -251,7 +256,7 @@ public:
     log_tid_ = INVALID_TXN_ID;
     prev_lsn_ = INVALID_LSN;
   }
-  
+
   DeleteLogRecord(txn_id_t txn_id, RmRecord &delete_value, Rid &rid,
                   std::string &table_name, lsn_t prev_lsn) {
     log_type_ = LogType::DELETE;
@@ -333,7 +338,7 @@ public:
     log_tid_ = INVALID_TXN_ID;
     prev_lsn_ = INVALID_LSN;
   }
-  
+
   UpdateLogRecord(txn_id_t txn_id, RmRecord &old_value, RmRecord &new_value,
                   Rid &rid, std::string &table_name, lsn_t prev_lsn) {
     log_type_ = LogType::UPDATE;
@@ -471,7 +476,8 @@ public:
   }
 
   CreateIndexLogRecord(txn_id_t txn_id, const std::string &table_name,
-                       const std::vector<std::string> &col_names, lsn_t prev_lsn) {
+                       const std::vector<std::string> &col_names,
+                       lsn_t prev_lsn) {
     log_type_ = LogType::CREATE_INDEX;
     lsn_ = INVALID_LSN;
     log_tid_ = txn_id;
@@ -480,7 +486,8 @@ public:
     col_names_ = col_names;
 
     // 计算日志总长度
-    log_tot_len_ = LOG_HEADER_SIZE + sizeof(int) + table_name_.size() + sizeof(int);
+    log_tot_len_ =
+        LOG_HEADER_SIZE + sizeof(int) + table_name_.size() + sizeof(int);
     for (const auto &col_name : col_names_) {
       log_tot_len_ += sizeof(int) + col_name.size();
     }
@@ -488,21 +495,21 @@ public:
 
   void serialize(char *dest) const override {
     LogRecord::serialize(dest);
-    
+
     int offset = LOG_HEADER_SIZE;
-    
+
     // 序列化表名
     int table_name_size = table_name_.size();
     memcpy(dest + offset, &table_name_size, sizeof(int));
     offset += sizeof(int);
     memcpy(dest + offset, table_name_.c_str(), table_name_size);
     offset += table_name_size;
-    
+
     // 序列化列名数量
     int col_count = col_names_.size();
     memcpy(dest + offset, &col_count, sizeof(int));
     offset += sizeof(int);
-    
+
     // 序列化每个列名
     for (const auto &col_name : col_names_) {
       int col_name_size = col_name.size();
@@ -515,19 +522,19 @@ public:
 
   void deserialize(const char *src) override {
     LogRecord::deserialize(src);
-    
+
     int offset = LOG_HEADER_SIZE;
-    
+
     // 反序列化表名
     int table_name_size = *reinterpret_cast<const int *>(src + offset);
     offset += sizeof(int);
     table_name_ = std::string(src + offset, table_name_size);
     offset += table_name_size;
-    
+
     // 反序列化列名数量
     int col_count = *reinterpret_cast<const int *>(src + offset);
     offset += sizeof(int);
-    
+
     // 反序列化每个列名
     col_names_.clear();
     for (int i = 0; i < col_count; i++) {
@@ -540,10 +547,12 @@ public:
   }
 
   void format_print() override {
-    printf("create index record: [%ld, %d, %d, %s, cols: ", log_tid_, lsn_, prev_lsn_, table_name_.c_str());
+    printf("create index record: [%ld, %d, %d, %s, cols: ", log_tid_, lsn_,
+           prev_lsn_, table_name_.c_str());
     for (size_t i = 0; i < col_names_.size(); i++) {
       printf("%s", col_names_[i].c_str());
-      if (i < col_names_.size() - 1) printf(", ");
+      if (i < col_names_.size() - 1)
+        printf(", ");
     }
     printf("]\n");
   }
@@ -567,7 +576,8 @@ public:
   }
 
   DropIndexLogRecord(txn_id_t txn_id, const std::string &table_name,
-                     const std::vector<std::string> &col_names, lsn_t prev_lsn) {
+                     const std::vector<std::string> &col_names,
+                     lsn_t prev_lsn) {
     log_type_ = LogType::DROP_INDEX;
     lsn_ = INVALID_LSN;
     log_tid_ = txn_id;
@@ -576,7 +586,8 @@ public:
     col_names_ = col_names;
 
     // 计算日志总长度
-    log_tot_len_ = LOG_HEADER_SIZE + sizeof(int) + table_name_.size() + sizeof(int);
+    log_tot_len_ =
+        LOG_HEADER_SIZE + sizeof(int) + table_name_.size() + sizeof(int);
     for (const auto &col_name : col_names_) {
       log_tot_len_ += sizeof(int) + col_name.size();
     }
@@ -584,21 +595,21 @@ public:
 
   void serialize(char *dest) const override {
     LogRecord::serialize(dest);
-    
+
     int offset = LOG_HEADER_SIZE;
-    
+
     // 序列化表名
     int table_name_size = table_name_.size();
     memcpy(dest + offset, &table_name_size, sizeof(int));
     offset += sizeof(int);
     memcpy(dest + offset, table_name_.c_str(), table_name_size);
     offset += table_name_size;
-    
+
     // 序列化列名数量
     int col_count = col_names_.size();
     memcpy(dest + offset, &col_count, sizeof(int));
     offset += sizeof(int);
-    
+
     // 序列化每个列名
     for (const auto &col_name : col_names_) {
       int col_name_size = col_name.size();
@@ -611,19 +622,19 @@ public:
 
   void deserialize(const char *src) override {
     LogRecord::deserialize(src);
-    
+
     int offset = LOG_HEADER_SIZE;
-    
+
     // 反序列化表名
     int table_name_size = *reinterpret_cast<const int *>(src + offset);
     offset += sizeof(int);
     table_name_ = std::string(src + offset, table_name_size);
     offset += table_name_size;
-    
+
     // 反序列化列名数量
     int col_count = *reinterpret_cast<const int *>(src + offset);
     offset += sizeof(int);
-    
+
     // 反序列化每个列名
     col_names_.clear();
     for (int i = 0; i < col_count; i++) {
@@ -636,10 +647,12 @@ public:
   }
 
   void format_print() override {
-    printf("drop index record: [%ld, %d, %d, %s, cols: ", log_tid_, lsn_, prev_lsn_, table_name_.c_str());
+    printf("drop index record: [%ld, %d, %d, %s, cols: ", log_tid_, lsn_,
+           prev_lsn_, table_name_.c_str());
     for (size_t i = 0; i < col_names_.size(); i++) {
       printf("%s", col_names_[i].c_str());
-      if (i < col_names_.size() - 1) printf(", ");
+      if (i < col_names_.size() - 1)
+        printf(", ");
     }
     printf("]\n");
   }

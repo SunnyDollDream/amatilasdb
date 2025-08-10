@@ -194,9 +194,7 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
 
         //
         case ast::SetKnobType::OutputFile: {
-            std::cout << "DEBUG: Setting output_file to " << (x->bool_value_ ? "true" : "false") << std::endl;
             g_enable_output_file = x->bool_value_;
-            std::cout << "DEBUG: g_enable_output_file" << g_enable_output_file <<std::endl;
             break;
         }
         //

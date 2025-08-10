@@ -64,21 +64,14 @@ void sigint_handler(int signo)
 // 判断当前正在执行的是显式事务还是单条SQL语句的事务，并更新事务ID
 void SetTransaction(txn_id_t *txn_id, Context *context)
 {
-    std::cout << "[SET_TXN_DEBUG] SetTransaction called with txn_id=" << *txn_id << std::endl;
+
     context->txn_ = txn_manager->get_transaction(*txn_id);
-    if (context->txn_ == nullptr) {
-        std::cout << "[SET_TXN_DEBUG] Transaction " << *txn_id << " is null, creating new transaction" << std::endl;
-    } else {
-        std::cout << "[SET_TXN_DEBUG] Transaction " << *txn_id << " state: " << (int)context->txn_->get_state() << std::endl;
-    }
     
     if (context->txn_ == nullptr || context->txn_->get_state() == TransactionState::COMMITTED ||
         context->txn_->get_state() == TransactionState::ABORTED)
     {
-        std::cout << "[SET_TXN_DEBUG] Creating new transaction to replace txn_id=" << *txn_id << std::endl;
         context->txn_ = txn_manager->begin(nullptr, context->log_mgr_);
         *txn_id = context->txn_->get_transaction_id();
-        std::cout << "[SET_TXN_DEBUG] New transaction created with txn_id=" << *txn_id << std::endl;
         context->txn_->set_txn_mode(false);
     }
 }
@@ -236,28 +229,16 @@ void *client_handler(void *sock_fd)
             txn_manager->commit(context->txn_, context->log_mgr_);
         }
     }
-
-    // Clear
-    std::cout << "Terminating current client_connection..." << std::endl;
     
     // 如果有未提交的事务，需要回滚
     if (txn_id != INVALID_TXN_ID) {
-        std::cout << "[DISCONNECT_DEBUG] Checking transaction " << txn_id << " on client disconnect" << std::endl;
         Transaction* txn = txn_manager->get_transaction(txn_id);
         if (txn != nullptr) {
-            std::cout << "[DISCONNECT_DEBUG] Transaction " << txn_id << " state: " << (int)txn->get_state() << std::endl;
             if (txn->get_state() == TransactionState::GROWING) {
-                std::cout << "[DISCONNECT_DEBUG] Rolling back uncommitted transaction " << txn_id << " on client disconnect" << std::endl;
                 txn_manager->abort(txn, log_manager.get());
-            } else {
-                std::cout << "[DISCONNECT_DEBUG] Transaction " << txn_id << " is not in GROWING state, no rollback needed" << std::endl;
-            }
-        } else {
-            std::cout << "[DISCONNECT_DEBUG] Transaction " << txn_id << " is null" << std::endl;
-        }
-    } else {
-        std::cout << "[DISCONNECT_DEBUG] No active transaction to rollback" << std::endl;
-    }
+            } 
+        } 
+    } 
     
     close(fd);          // close a file descriptor.
     pthread_exit(NULL); // terminate calling thread!
