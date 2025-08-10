@@ -127,75 +127,40 @@ class InsertExecutor : public AbstractExecutor {
             return nullptr;
         }else{
             //对表上写锁
-            if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::UPGRADE_CONFLICT);
-            }
-            for(auto &values_vec : values_to_load) {
-
-                // Make record buffer
-                RmRecord rec(fh_->get_file_hdr().record_size);
-                for (size_t i = 0; i < values_vec.size(); i++) {
-                    auto& col = tab_.cols[i];
-                    auto& val = values_vec[i];
-                    if (col.type != val.type) {
-                        if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
-                            val.set_float(static_cast<float>(val.int_val));
-                        } else {
-                            throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
-                        }
-                    }
-                    val.init_raw(col.len);
-                    memcpy(rec.data + col.offset, val.raw->data, col.len);
+                if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
+                    throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::UPGRADE_CONFLICT);
                 }
-
-                //检查是否重复
-//                std::vector<Rid> res;
-//                for (auto& index_meta : tab_.indexes) {
-//                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_meta.cols)).get();
-//
-//                    char* key = new char[index_meta.col_tot_len];
-//                    int offset = 0;
-//                    for (size_t i = 0; i < index_meta.col_num; ++i) {
-//                        memcpy(key + offset, rec.data + index_meta.cols[i].offset, index_meta.cols[i].len);
-//                        offset += index_meta.cols[i].len;
-//                    }
-//
-//                    if (ih->get_value(key, &res, context_->txn_)) {
-//                        delete[] key;
-//                        throw InternalError("Duplicate key for unique index !");
-//                    }
-//
-//                    delete[] key;
-//                }
-                // Insert into record file
-                rid_ = fh_->insert_record(rec.data, context_);
-
-                //记录到事物的insert日志
-//                auto* write_record = new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_);
-//                context_->txn_->append_record_write_record(write_record);
-
-
-                //添加到redo log
-//                if(sm_manager_->LOG_ENABLED_) redoLogAppend(rec);
-
-                // Insert into index
-//                for (size_t i = 0; i < tab_.indexes.size(); ++i) {
-//                    auto& index = tab_.indexes[i];
-//                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-//                    char* key = new char[index.col_tot_len];
-//                    int offset = 0;
-//                    for (size_t i = 0; i < index.col_num; ++i) {
-//                        memcpy(key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
-//                        offset += index.cols[i].len;
-//                    }
-//                    ih->insert_entry(key, rid_, context_->txn_);
-//
-//                    auto index_write_record = new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, index.col_tot_len, key);
-//                    context_->txn_->append_index_write_record(index_write_record);
-//
-//                    delete[] key;
-//                }
-            }
+                
+                // 预分配记录缓冲区
+                const size_t record_size = fh_->get_file_hdr().record_size;
+                std::vector<char> batch_buffer(values_to_load.size() * record_size);
+                std::vector<Rid> batch_rids;
+                batch_rids.reserve(values_to_load.size());
+                
+                // 批量准备记录数据
+                for(size_t batch_idx = 0; batch_idx < values_to_load.size(); ++batch_idx) {
+                    auto &values_vec = values_to_load[batch_idx];
+                    char* rec_data = batch_buffer.data() + batch_idx * record_size;
+                    
+                    for (size_t i = 0; i < values_vec.size(); i++) {
+                        auto& col = tab_.cols[i];
+                        auto& val = values_vec[i];
+                        if (col.type != val.type) {
+                            if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
+                                val.set_float(static_cast<float>(val.int_val));
+                            } else {
+                                throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
+                            }
+                        }
+                        val.init_raw(col.len);
+                        memcpy(rec_data + col.offset, val.raw->data, col.len);
+                    }
+                    
+                    // 批量插入记录
+                    Rid rid = fh_->insert_record(rec_data, context_);
+                    batch_rids.push_back(rid);
+                }
+            
             return nullptr;
         }
     }

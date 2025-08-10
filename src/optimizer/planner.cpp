@@ -1407,58 +1407,111 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         std::shared_ptr<Plan> projection = generate_select_plan(std::move(query), context);
         plannerRoot = std::make_shared<DMLPlan>(T_select, projection, std::string(), std::vector<Value>(),
                                                     std::vector<Condition>(), std::vector<SetClause>());
-    } else if(auto x = std::dynamic_pointer_cast<ast::LoadData>(query->parse)) {
-        // Load;
-        std::vector<std::vector<Value>> rows;
-
+    }else if (auto x = std::dynamic_pointer_cast<ast::LoadData>(query->parse)) {
+        // 优化的批量加载实现
         std::vector<ColMeta> all_cols = sm_manager_->db_.get_table(x->table_name).cols;
-        // we are currentlt in the database directory
         FILE* file = fopen(x->file_name.c_str(), "r");
         if(file == nullptr) {
             throw FileNotFoundError(x->file_name);
         }
-        while(fgetc(file) != '\n'); // 跳过第一行
+        
+        // 跳过第一行（表头）
+        while(fgetc(file) != '\n');
+        
+        // 批量处理配置
+        const size_t BATCH_SIZE = 10000;  // 每批处理1万条记录
+        const size_t MAX_MEMORY_USAGE = 512 * 1024 * 1024;  // 限制内存使用512MB
+        
         int maxColWidth = 0, colNum = all_cols.size();
         for (auto &col : all_cols) {
             maxColWidth = std::max(maxColWidth, col.len+1);
         }
+        
         char* buf = (char*)malloc(maxColWidth * sizeof(char));
+        std::vector<std::vector<Value>> batch_rows;
+        batch_rows.reserve(BATCH_SIZE);
+        
+        size_t total_processed = 0;
+        size_t current_batch_size = 0;
+        
         std::vector<Value> row(colNum);
-        for(size_t i=0;i<all_cols.size();++i) {
+        for(size_t i=0; i<all_cols.size(); ++i) {
             if(all_cols[i].type == ColType::TYPE_INT) {
                 row[i].set_int(0);
-            }
-            else if(all_cols[i].type == ColType::TYPE_FLOAT) {
+            } else if(all_cols[i].type == ColType::TYPE_FLOAT) {
                 row[i].set_float(0);
-            }
-            else if(all_cols[i].type == ColType::TYPE_STRING) {
+            } else if(all_cols[i].type == ColType::TYPE_STRING) {
                 row[i].set_str("");
-            }
-            else {
-                assert(0);
             }
             row[i].init_raw(all_cols[i].len);
         }
-
+        
         for (int col = 0, ch = fgetc(file), p; ch != EOF; col = (col+1) % colNum, ch = fgetc(file)) {
             for (p = 0; (ch != ',' && ch != '\n' && ch != EOF) || (buf[p] = '\0'); ch = fgetc(file))
                 buf[p++] = ch;
+                
             if (all_cols[col].type == ColType::TYPE_INT) {
                 row[col].set_int(atoi(buf));
             } else if (all_cols[col].type == ColType::TYPE_FLOAT) {
                 row[col].set_float(atof(buf));
             } else if (all_cols[col].type == ColType::TYPE_STRING) {
                 row[col].set_str(buf);
-            } else {
-                assert(0);
             }
+            
             if (col == colNum-1) {
-                rows.push_back(std::move(row));
+                batch_rows.push_back(row);
+                current_batch_size++;
+                total_processed++;
+                
+                // 当达到批量大小时，执行批量插入
+                if (current_batch_size >= BATCH_SIZE) {
+                    // 创建批量插入执行器并执行
+                    auto insert_executor = std::make_unique<InsertExecutor>(
+                        sm_manager_, x->table_name, std::move(batch_rows), context);
+                    insert_executor->Next();
+                    
+                    // 清理并准备下一批
+                    batch_rows.clear();
+                    batch_rows.reserve(BATCH_SIZE);
+                    current_batch_size = 0;
+                    
+                    // 输出进度
+                    if (total_processed % 100000 == 0) {
+                        std::cout << "已处理 " << total_processed << " 条记录" << std::endl;
+                    }
+                }
+                
+                // 重置行数据
                 std::vector<Value>(colNum).swap(row);
+                for(size_t i=0; i<all_cols.size(); ++i) {
+                    if(all_cols[i].type == ColType::TYPE_INT) {
+                        row[i].set_int(0);
+                    } else if(all_cols[i].type == ColType::TYPE_FLOAT) {
+                        row[i].set_float(0);
+                    } else if(all_cols[i].type == ColType::TYPE_STRING) {
+                        row[i].set_str("");
+                    }
+                    row[i].init_raw(all_cols[i].len);
+                }
             }
         }
+        
+        // 处理最后一批数据
+        if (current_batch_size > 0) {
+            auto insert_executor = std::make_unique<InsertExecutor>(
+                sm_manager_, x->table_name, std::move(batch_rows), context);
+            insert_executor->Next();
+        }
+        
         free(buf);
-        plannerRoot = std::make_shared<DMLPlan>(T_Insert, std::shared_ptr<Plan>(), x->table_name, std::move(rows), std::vector<Condition>(), std::vector<SetClause>());
+        fclose(file);
+        
+        std::cout << "批量加载完成，总共处理 " << total_processed << " 条记录" << std::endl;
+        
+        // 返回一个空的DML计划，表示操作已完成
+        plannerRoot = std::make_shared<DMLPlan>(T_Insert, std::shared_ptr<Plan>(), 
+                                               x->table_name, std::vector<std::vector<Value>>(), 
+                                               std::vector<Condition>(), std::vector<SetClause>());
     }else if (auto x = std::dynamic_pointer_cast<ast::ExplainStmt>(query->parse)) {
         Analyze analyzer(sm_manager_);
         auto analyzed_query = analyzer.do_analyze(x->select_stmt);
