@@ -7,34 +7,34 @@
 #include "txn_defs.h"
 
 /**
- * @brief 标准ReadView实现，符合MySQL InnoDB的MVCC可见性规则
+ * @brief Standard ReadView implementation following MySQL InnoDB MVCC visibility rules
  * 
- * ReadView用于实现事务的快照隔离，包含四个关键字段：
- * - creator_trx_id_: 创建视图的事务ID
- * - m_ids_: 活跃事务ID列表（快照时刻未提交的事务）
- * - min_trx_id_: 最小活跃事务ID
- * - max_trx_id_: 下一个将要分配的事务ID
+ * ReadView is used to implement snapshot isolation for transactions, containing four key fields:
+ * - creator_trx_id_: Transaction ID that created this view
+ * - m_ids_: Active transaction ID list (uncommitted transactions at snapshot time)
+ * - min_trx_id_: Minimum active transaction ID
+ * - max_trx_id_: Next transaction ID to be allocated
  */
 class ReadView {
 public:
-    /** 创建视图的事务ID */
+    /** Transaction ID that created this view */
     txn_id_t creator_trx_id_;
     
-    /** 活跃事务ID列表（快照时刻未提交的事务） */
+    /** Active transaction ID list (uncommitted transactions at snapshot time) */
     std::vector<txn_id_t> m_ids_;
     
-    /** 最小活跃事务ID */
+    /** Minimum active transaction ID */
     txn_id_t min_trx_id_;
     
-    /** 下一个将要分配的事务ID */
+    /** Next transaction ID to be allocated */
     txn_id_t max_trx_id_;
 
 public:
     /**
-     * @brief 构造函数
-     * @param creator_id 创建视图的事务ID
-     * @param active_txns 活跃事务ID列表
-     * @param next_txn_id 下一个事务ID
+     * @brief Constructor
+     * @param creator_id Transaction ID that created this view
+     * @param active_txns Active transaction ID list
+     * @param next_txn_id Next transaction ID
      */
     ReadView(txn_id_t creator_id, 
              const std::vector<txn_id_t>& active_txns,
@@ -43,97 +43,87 @@ public:
           m_ids_(active_txns), 
           max_trx_id_(next_txn_id) {
         
-        // 计算最小活跃事务ID
+        // Calculate minimum active transaction ID
         if (m_ids_.empty()) {
             min_trx_id_ = max_trx_id_;
         } else {
-            // 对活跃事务列表排序，便于后续查找
+            // Sort active transaction list for efficient lookup
             std::sort(m_ids_.begin(), m_ids_.end());
             min_trx_id_ = m_ids_.front();
         }
     }
 
     /**
-     * @brief 标准MVCC可见性判断规则
-     * @param trx_id 待检查的事务ID
-     * @return bool 该事务的修改是否对当前ReadView可见
+     * @brief Check if a transaction ID is visible to this ReadView
+     * @param trx_id Transaction ID to check
+     * @return true if visible, false otherwise
      * 
-     * 可见性规则：
-     * 1. 当前事务自己修改的数据，始终可见
-     * 2. 在ReadView创建之前已提交的事务修改的数据，可见
-     * 3. ReadView创建之后才开始的事务修改的数据，不可见
-     * 4. 介于min_trx_id和max_trx_id之间的事务：
-     *    - 在活跃列表中 → 不可见（未提交）
-     *    - 不在活跃列表中 → 可见（已提交）
+     * Visibility rules:
+     * 1. If trx_id < min_trx_id, it's committed before snapshot, visible
+     * 2. If trx_id >= max_trx_id, it's started after snapshot, invisible
+     * 3. If trx_id == creator_trx_id_, it's the same transaction, visible
+     * 4. If trx_id in m_ids_, it's active at snapshot time, invisible
+     * 5. Otherwise, it's committed before snapshot, visible
      */
     bool IsVisible(txn_id_t trx_id) const {
-        // 规则1：当前事务自己修改的数据，始终可见
+        // Rule 1: Transaction committed before snapshot
+        if (trx_id < min_trx_id_) {
+            return true;
+        }
+        
+        // Rule 2: Transaction started after snapshot
+        if (trx_id >= max_trx_id_) {
+            return false;
+        }
+        
+        // Rule 3: Same transaction
         if (trx_id == creator_trx_id_) {
             return true;
         }
         
-        // 规则2：在ReadView创建之前已提交的事务
-        if (trx_id < min_trx_id_) {
-            return true;  // 可见
-        }
-        
-        // 规则3：ReadView创建之后才开始的事务
-        if (trx_id >= max_trx_id_) {
-            return false;  // 不可见
-        }
-        
-        // 规则4：介于min_trx_id和max_trx_id之间的事务
-        // 使用二分查找检查是否在活跃事务列表中
+        // Rule 4: Check if transaction was active at snapshot time
+        // Since m_ids_ is sorted, use binary search for efficiency
         bool is_active = std::binary_search(m_ids_.begin(), m_ids_.end(), trx_id);
-        
         if (is_active) {
-            return false;  // 在活跃列表中，未提交，不可见
-        } else {
-            return true;   // 不在活跃列表中，已提交，可见
+            return false;
         }
+        
+        // Rule 5: Transaction committed before snapshot
+        return true;
     }
 
     /**
-     * @brief 创建ReadView的工厂方法
-     * @param creator_id 创建视图的事务ID
-     * @param active_txns 活跃事务ID列表
-     * @param next_txn_id 下一个事务ID
-     * @return std::shared_ptr<ReadView> ReadView智能指针
+     * @brief Factory method to create ReadView
      */
     static std::shared_ptr<ReadView> CreateReadView(
         txn_id_t creator_id, 
         const std::vector<txn_id_t>& active_txns,
         txn_id_t next_txn_id) {
-        
         return std::make_shared<ReadView>(creator_id, active_txns, next_txn_id);
     }
 
     /**
-     * @brief 获取活跃事务数量
-     * @return size_t 活跃事务数量
+     * @brief Get number of active transactions
      */
     size_t GetActiveTransactionCount() const {
         return m_ids_.size();
     }
 
     /**
-     * @brief 检查是否有活跃事务
-     * @return bool 是否存在活跃事务
+     * @brief Check if there are any active transactions
      */
     bool HasActiveTransactions() const {
         return !m_ids_.empty();
     }
 
     /**
-     * @brief 调试用：打印ReadView信息
-     * @return std::string ReadView的字符串表示
+     * @brief Convert ReadView to string for debugging
      */
     std::string ToString() const {
         std::string result = "ReadView{creator=" + std::to_string(creator_trx_id_) +
                            ", min=" + std::to_string(min_trx_id_) +
                            ", max=" + std::to_string(max_trx_id_) +
-                           ", active_txns=[";
-        
+                           ", active=[";
         for (size_t i = 0; i < m_ids_.size(); ++i) {
             if (i > 0) result += ",";
             result += std::to_string(m_ids_[i]);
