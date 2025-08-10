@@ -18,12 +18,12 @@ See the Mulan PSL v2 for more details. */
 
 class SeqScanExecutor : public AbstractExecutor {
 private:
-  std::string tab_name_;             // 表的名称
-  std::vector<Condition> conds_;     // scan的条件
-  RmFileHandle *fh_;                 // 表的数据文件句柄
-  std::vector<ColMeta> cols_;        // scan后生成的记录的字段
-  size_t len_;                       // scan后生成的每条记录的长度
-  std::vector<Condition> fed_conds_; // 同conds_，两个字段相同
+  std::string tab_name_;             // table name
+  std::vector<Condition> conds_;     // scan conditions
+  RmFileHandle *fh_;                 // table data file handle
+  std::vector<ColMeta> cols_;        // fields of records generated after scan
+  size_t len_;                       // length of each record generated after scan
+  std::vector<Condition> fed_conds_; // same as conds_, two fields are identical
 
   Rid rid_;
 
@@ -47,8 +47,7 @@ public:
     fed_conds_ = conds_;
   }
 
-  // 2t
-  //  检查所有条件是否满足
+  // Check if all conditions are satisfied
   bool check_cons(const std::vector<Condition> &conds, const RmRecord *record,
                   const std::vector<ColMeta> &cols_meta) {
     for (const auto &cond : conds) {
@@ -58,7 +57,7 @@ public:
     return true;
   }
 
-  // 检查单个条件是否满足
+  // Check if a single condition is satisfied
   bool check_con(const Condition &cond, const RmRecord *record,
                  const std::vector<ColMeta> &cols_meta) {
     auto left_col = get_col(cols_meta, cond.lhs_col);
@@ -107,9 +106,9 @@ public:
   void beginTuple() override {
     scan_ = std::make_unique<RmScan>(fh_);
     while (!scan_->is_end()) {
-      // MVCC可见性检查
+      // MVCC visibility check
       if (context_ && context_->txn_) {
-        // 使用全局txn_manager进行可见性检查
+        // Use global txn_manager for visibility check
         extern std::unique_ptr<TransactionManager> txn_manager;
         auto visibility_result =
             txn_manager->GetTupleVisibility(scan_->rid(), context_->txn_);
@@ -118,7 +117,7 @@ public:
           continue;
         }
 
-        // 如果有可见记录，使用版本链中的记录；否则使用磁盘记录
+        // If there is a visible record, use the record from version chain; otherwise use disk record
         std::unique_ptr<RmRecord> rec;
         if (visibility_result.visible_record.has_value()) {
           rec = std::make_unique<RmRecord>(
@@ -145,9 +144,9 @@ public:
   void nextTuple() override {
     scan_->next();
     while (!scan_->is_end()) {
-      // MVCC可见性检查
+      // MVCC visibility check
       if (context_ && context_->txn_) {
-        // 使用全局txn_manager进行可见性检查
+        // Use global txn_manager for visibility check
         extern std::unique_ptr<TransactionManager> txn_manager;
         auto visibility_result =
             txn_manager->GetTupleVisibility(scan_->rid(), context_->txn_);
@@ -156,7 +155,7 @@ public:
           continue;
         }
 
-        // 如果有可见记录，使用版本链中的记录；否则使用磁盘记录
+        // If there is a visible record, use the record from version chain; otherwise use disk record
         std::unique_ptr<RmRecord> rec;
         if (visibility_result.visible_record.has_value()) {
           rec = std::make_unique<RmRecord>(
@@ -181,7 +180,7 @@ public:
   }
 
   std::unique_ptr<RmRecord> Next() override {
-    // 为MV2PL先获取表级意向共享锁
+    // First acquire table-level intention shared lock for MV2PL
     if (context_->lock_mgr_) {
       bool table_lock_acquired =
           context_->lock_mgr_->lock_IS_on_table(context_->txn_, fh_->GetFd());
@@ -191,7 +190,7 @@ public:
       }
     }
 
-    // 为MV2PL获取行级共享锁
+    // Acquire row-level shared lock for MV2PL
     if (context_->lock_mgr_) {
       bool lock_acquired = context_->lock_mgr_->lock_shared_on_record(
           context_->txn_, rid_, fh_->GetFd());
@@ -201,11 +200,15 @@ public:
       }
     }
 
-    // MVCC可见性检查并获取正确的记录版本
+    // MVCC visibility check and get the correct record version
     if (context_ && context_->txn_) {
       extern std::unique_ptr<TransactionManager> txn_manager;
       auto visibility_result =
           txn_manager->GetTupleVisibility(rid_, context_->txn_);
+      if (!visibility_result.is_visible) {
+        // 记录不可见，跳过这条记录
+        return nullptr;
+      }
       if (visibility_result.visible_record.has_value()) {
         return std::make_unique<RmRecord>(
             visibility_result.visible_record.value());
