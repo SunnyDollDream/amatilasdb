@@ -39,6 +39,7 @@ identifier {alpha}(_|{alpha}|{digit})*
 value_int {sign}?{digit}+
 value_float {sign}?{digit}+\.({digit}+)?
 value_string '[^']*'
+fileName [\.|\/][^ \t]+\.csv
 single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 
 %x STATE_COMMENT
@@ -100,6 +101,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
 "EXPLAIN" { return EXPLAIN; }
+"LOAD" { return LOAD; }
 "OUTPUT_FILE"     { return OUTPUT_FILE; }
 "OFF"             { return OFF; }
 "TRUE" {
@@ -132,6 +134,10 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 {value_string} {
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
+}
+{fileName} {
+    yylval->sv_str = yytext;
+    return fileName;
 }
     /* EOF */
 <<EOF>> { return T_EOF; }

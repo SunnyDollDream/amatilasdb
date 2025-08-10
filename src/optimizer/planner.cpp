@@ -1407,7 +1407,59 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         std::shared_ptr<Plan> projection = generate_select_plan(std::move(query), context);
         plannerRoot = std::make_shared<DMLPlan>(T_select, projection, std::string(), std::vector<Value>(),
                                                     std::vector<Condition>(), std::vector<SetClause>());
-    } else if (auto x = std::dynamic_pointer_cast<ast::ExplainStmt>(query->parse)) {
+    } else if(auto x = std::dynamic_pointer_cast<ast::LoadData>(query->parse)) {
+        // Load;
+        std::vector<std::vector<Value>> rows;
+
+        std::vector<ColMeta> all_cols = sm_manager_->db_.get_table(x->table_name).cols;
+        // we are currentlt in the database directory
+        FILE* file = fopen(x->file_name.c_str(), "r");
+        if(file == nullptr) {
+            throw FileNotFoundError(x->file_name);
+        }
+        while(fgetc(file) != '\n'); // 跳过第一行
+        int maxColWidth = 0, colNum = all_cols.size();
+        for (auto &col : all_cols) {
+            maxColWidth = std::max(maxColWidth, col.len+1);
+        }
+        char* buf = (char*)malloc(maxColWidth * sizeof(char));
+        std::vector<Value> row(colNum);
+        for(size_t i=0;i<all_cols.size();++i) {
+            if(all_cols[i].type == ColType::TYPE_INT) {
+                row[i].set_int(0);
+            }
+            else if(all_cols[i].type == ColType::TYPE_FLOAT) {
+                row[i].set_float(0);
+            }
+            else if(all_cols[i].type == ColType::TYPE_STRING) {
+                row[i].set_str("");
+            }
+            else {
+                assert(0);
+            }
+            row[i].init_raw(all_cols[i].len);
+        }
+
+        for (int col = 0, ch = fgetc(file), p; ch != EOF; col = (col+1) % colNum, ch = fgetc(file)) {
+            for (p = 0; (ch != ',' && ch != '\n' && ch != EOF) || (buf[p] = '\0'); ch = fgetc(file))
+                buf[p++] = ch;
+            if (all_cols[col].type == ColType::TYPE_INT) {
+                row[col].set_int(atoi(buf));
+            } else if (all_cols[col].type == ColType::TYPE_FLOAT) {
+                row[col].set_float(atof(buf));
+            } else if (all_cols[col].type == ColType::TYPE_STRING) {
+                row[col].set_str(buf);
+            } else {
+                assert(0);
+            }
+            if (col == colNum-1) {
+                rows.push_back(std::move(row));
+                std::vector<Value>(colNum).swap(row);
+            }
+        }
+        free(buf);
+        plannerRoot = std::make_shared<DMLPlan>(T_Insert, std::shared_ptr<Plan>(), x->table_name, std::move(rows), std::vector<Condition>(), std::vector<SetClause>());
+    }else if (auto x = std::dynamic_pointer_cast<ast::ExplainStmt>(query->parse)) {
         Analyze analyzer(sm_manager_);
         auto analyzed_query = analyzer.do_analyze(x->select_stmt);
         std::shared_ptr<Plan> optimized_plan = generate_select_plan(analyzed_query, context);

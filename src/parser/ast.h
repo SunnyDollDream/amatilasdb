@@ -113,6 +113,13 @@ namespace ast {
                 tab_name(std::move(tab_name_)), col_names(std::move(col_names_)) {}
     };
 
+    struct LoadData : public TreeNode{
+        std::string file_name;
+        std::string table_name;
+
+        LoadData(std::string file_name_, std::string table_name_): file_name(std::move(file_name_)), table_name(std::move(table_name_)){}
+    };
+
     struct DropIndex : public TreeNode {
         std::string tab_name;
         std::vector<std::string> col_names;

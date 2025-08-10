@@ -211,10 +211,22 @@ class DMLPlan : public Plan
             conds_ = std::move(conds);
             set_clauses_ = std::move(set_clauses);
         }
+        DMLPlan(PlanTag tag, std::shared_ptr<Plan> subplan,std::string tab_name,
+                std::vector<std::vector<Value>> values, std::vector<Condition> conds,
+                std::vector<SetClause> set_clauses)
+        {
+            Plan::tag = tag;
+            subplan_ = std::move(subplan);
+            tab_name_ = std::move(tab_name);
+            values_to_load = std::move(values);
+            conds_ = std::move(conds);
+            set_clauses_ = std::move(set_clauses);
+        }
         ~DMLPlan(){}
         std::shared_ptr<Plan> subplan_;
         std::string tab_name_;
         std::vector<Value> values_;
+        std::vector<std::vector<Value>> values_to_load;
         std::vector<Condition> conds_;
         std::vector<SetClause> set_clauses_;
 };
