@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include <signal.h>
 #include <unistd.h>
 #include <atomic>
+#include <sstream>
 
 #include "errors.h"
 #include "optimizer/optimizer.h"
@@ -30,6 +31,9 @@ See the Mulan PSL v2 for more details. */
 
 // 定义全局变量：控制输出文件开关
 bool g_enable_output_file = true;
+
+std::vector<std::thread> load_threads_pool;
+std::mutex load_threads_pool_mutex;
 
 static bool should_exit = false;
 
@@ -71,6 +75,91 @@ void SetTransaction(txn_id_t *txn_id, Context *context)
         *txn_id = context->txn_->get_transaction_id();
         context->txn_->set_txn_mode(false);
     }
+}
+
+void load_record(RmFileHandle *file_handle,Page *page,int slot_no,char *record) {
+    char *bitmap = page->get_data() + page->OFFSET_PAGE_HDR + sizeof(RmPageHdr);
+    char *slots = bitmap + file_handle->get_file_hdr().bitmap_size;
+    char *rec = slots + slot_no * file_handle->get_file_hdr().record_size;
+    memcpy(rec, record, file_handle->get_file_hdr().record_size);
+    Bitmap::set(bitmap, slot_no);
+}
+
+void load_records(const std::string &path, const std::string &table_name) {
+    std::ifstream infile(path);
+    TabMeta &tab_meta = sm_manager->db_.get_table(table_name);
+    RmFileHandle *file_handle = sm_manager->fhs_.at(table_name).get();
+    Page *page = new Page();
+    RmPageHdr *page_hdr = reinterpret_cast<RmPageHdr *> (page->get_data()
+                                                         + page->OFFSET_PAGE_HDR);
+    char *bitmap = page->get_data() + page->OFFSET_PAGE_HDR + sizeof(RmPageHdr);
+    page_hdr->next_free_page_no = INVALID_PAGE_ID;
+    page_hdr->num_records = 0;
+    Bitmap::init(bitmap, file_handle->get_file_hdr().bitmap_size);
+    int page_no = 1;
+
+    char rec_data[file_handle->get_file_hdr().record_size];
+    std::string tumple;
+    std::getline(infile, tumple);// 第一行是列名，跳过
+    while (std::getline(infile, tumple)) {// 逐行读取文件,一条记录一行
+        std::istringstream iss(tumple);
+        std::string value;
+        int i = 0;
+        while (std::getline(iss, value, ',')) {
+            ColMeta &col_meta = tab_meta.cols[i++];
+            char data[col_meta.len];
+            switch (col_meta.type) {
+                case TYPE_INT: {
+                    int data_int = std::stoi(value);
+                    *(int *) (data) = data_int;
+                    break;
+                }
+                case TYPE_FLOAT: {
+                    float data_float = std::stof(value);
+                    *(float *) (data) = data_float;
+                    break;
+                }
+                case TYPE_STRING:
+                case TYPE_DATETIME: {
+                    memset(data, 0, col_meta.len);
+                    memcpy(data, value.c_str(), value.length());
+                    break;
+                }
+            }
+            memcpy(rec_data + col_meta.offset, data, col_meta.len);
+        }
+        // 将记录插入到页中
+        load_record(file_handle, page, page_hdr->num_records, rec_data);
+        page_hdr->num_records++;
+
+        if (page_hdr->num_records
+            == file_handle->get_file_hdr().num_records_per_page) {
+            // 页满，写入磁盘
+            disk_manager->write_page(file_handle->GetFd(),
+                                     page_no,
+                                     page->get_data(),
+                                     PAGE_SIZE);
+            page_no++;
+            memset(page->get_data(), 0, PAGE_SIZE);
+            page_hdr->next_free_page_no =
+                    file_handle->get_file_hdr().first_free_page_no;
+            page_hdr->num_records = 0;
+            Bitmap::init(bitmap, file_handle->get_file_hdr().bitmap_size);
+        }
+    }
+    // 处理最后可能未满的页
+    if (page_hdr->num_records
+        == file_handle->get_file_hdr().num_records_per_page) {
+        file_handle->set_file_hdr(page_no, -1);
+    } else {
+        disk_manager->write_page(file_handle->GetFd(),
+                                 page_no,
+                                 page->get_data(),
+                                 PAGE_SIZE);
+        file_handle->set_file_hdr(page_no + 1, page_no);
+    }
+    disk_manager->set_fd2pageno(file_handle->GetFd(), page_no + 1);
+    delete page;
 }
 
 void *client_handler(void *sock_fd)
@@ -121,6 +210,51 @@ void *client_handler(void *sock_fd)
             std::cout << "Server crash" << std::endl;
             exit(1);
         }
+        if (strncmp(data_recv, "load", 4) == 0) {
+            std::string str(data_recv);
+            int path_end = str.find(" into ");
+            //提取表名和文件路径
+            std::string path = str.substr(5, path_end - 5);
+            int table_name_start = path_end + 6;
+            int table_name_end = str.find(";");
+            std::string table_name = str.substr(table_name_start, table_name_end - table_name_start);
+
+            load_threads_pool_mutex.lock();
+            load_threads_pool.push_back(std::thread(load_records,
+                                                    path,
+                                                    table_name));
+            load_threads_pool_mutex.unlock();
+
+            // 添加成功响应消息
+            std::string success_msg = "Load command executed successfully\n";
+            memcpy(data_send, success_msg.c_str(), success_msg.length());
+            data_send[success_msg.length()] = '\0';
+            offset = success_msg.length();
+
+            if (write(fd, data_send, offset + 1) == -1) {
+                break;
+            }
+            continue;
+        }
+        while (true) {
+            if (load_threads_pool.size() == 0) {
+                break;
+            }
+            for (auto it = load_threads_pool.begin();
+                 it != load_threads_pool.end(); it++) {
+                if (it->joinable()) {
+                    it->join();
+                }
+            }
+            // 删除已经join的线程
+            load_threads_pool_mutex.lock();
+            load_threads_pool.erase(std::remove_if(load_threads_pool.begin(),
+                                                   load_threads_pool.end(),
+                                                   [](std::thread &t) {
+                                                       return !t.joinable();
+                                                   }), load_threads_pool.end());
+            load_threads_pool_mutex.unlock();
+        }
         std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
 
         memset(data_send, '\0', BUFFER_LENGTH);
@@ -128,12 +262,12 @@ void *client_handler(void *sock_fd)
 
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
-                SetTransaction(&txn_id, context);
+        SetTransaction(&txn_id, context);
 
-        // 用于判断是否已经调用了yy_delete_buffer来删除buf
-        bool finish_analyze = false;
-        pthread_mutex_lock(buffer_mutex);
-        YY_BUFFER_STATE buf = yy_scan_string(data_recv);
+            // 用于判断是否已经调用了yy_delete_buffer来删除buf
+            bool finish_analyze = false;
+            pthread_mutex_lock(buffer_mutex);
+            YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0)
         {
             if (ast::parse_tree != nullptr)
@@ -209,11 +343,11 @@ void *client_handler(void *sock_fd)
                 outfile.close();
             }
         }
-        if (finish_analyze == false)
-        {
-            yy_delete_buffer(buf);
-            // pthread_mutex_unlock(buffer_mutex);
-        }
+            if (finish_analyze == false)
+            {
+                yy_delete_buffer(buf);
+                // pthread_mutex_unlock(buffer_mutex);
+            }
         // future TODO: 格式化 sql_handler.result, 传给客户端
         // send result with fixed format, use protobuf in the future
         if (write(fd, data_send, offset + 1) == -1)
