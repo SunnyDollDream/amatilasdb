@@ -58,9 +58,8 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
 
             if(col_cond_map.find(col_name) != col_cond_map.end()) {
                 matched_cols.push_back(col_name);
-                // 对于任何匹配的条件都可以使用索引
-                can_use_index = true;
                 if(col_cond_map[col_name].op != OP_EQ) {
+                    can_use_index = true;
                     break;
                 }
             } else {

@@ -225,11 +225,10 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     std::fstream outfile;
     if (g_enable_output_file) {
         outfile.open("output.txt", std::ios::out | std::ios::app);
-        outfile << "|";
         for(size_t i = 0; i < captions.size(); ++i) {
-            outfile << " " << captions[i] << " |";
+            outfile << "| " << captions[i] << " ";
         }
-        outfile << "\n";
+        outfile << "|\n";
     }
 
     // Print records
@@ -259,11 +258,10 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         rec_printer.print_record(columns, context);
         // print record into file
         if (g_enable_output_file) {
-            outfile << "|";
             for(size_t i = 0; i < columns.size(); ++i) {
-                outfile << " " << columns[i] << " |";
+                outfile << "| " << columns[i] << " ";
             }
-            outfile << "\n";
+            outfile << "|\n";
         }
         num_rec++;
     }
