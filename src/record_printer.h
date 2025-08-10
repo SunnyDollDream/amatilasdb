@@ -14,10 +14,8 @@ See the Mulan PSL v2 for more details. */
 #include "common/context.h"
 #include <cassert>
 #include <iomanip>
-#include <iostream>
 #include <sstream>
 #include <string>
-
 
 #define RECORD_COUNT_LENGTH 40
 
@@ -90,7 +88,7 @@ public:
     // std::cout << "Total record(s): " << num_rec << '\n';
     std::string str = "";
     if (context->ellipsis_ == true) {
-      str = "... ...\n";
+      str = "...\n";
     }
     str += "Total record(s): " + std::to_string(num_rec) + '\n';
     memcpy(context->data_send_ + *(context->offset_), str.c_str(),
