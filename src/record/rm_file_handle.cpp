@@ -117,7 +117,7 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
     if (!exist && page_handle.page_hdr->num_records == file_hdr_.num_records_per_page) {
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-
+ 
     // 标记页面为脏并释放
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
@@ -246,4 +246,23 @@ void RmFileHandle::release_page_handle(RmPageHandle&page_handle) {
     page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
     file_hdr_.first_free_page_no = page_handle.page->get_page_id().page_no;
     update_file_hdr(disk_manager_, fd_, file_hdr_);
+}
+
+/**
+* @brief 在指定RID位置插入记录（用于恢复）
+* @param rid 指定的记录位置
+* @param buf 记录数据
+*/
+void RmFileHandle::insert_record_at_rid(const Rid& rid, char* buf) {
+    RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+    char* slot = page_handle.get_slot(rid.slot_no);
+    
+    // 标记该位置为已使用
+    Bitmap::set(page_handle.bitmap, rid.slot_no);
+    page_handle.page_hdr->num_records++;
+    
+    // 写入数据
+    memcpy(slot, buf, file_hdr_.record_size);
+
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }

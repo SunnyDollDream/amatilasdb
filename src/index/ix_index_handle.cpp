@@ -361,25 +361,21 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
  * @param key 要删除的key值
  * @param transaction 事务指针
  */
-bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
+bool IxIndexHandle::delete_entry(const char *key, const Rid *rid,Transaction *transaction) {
     // Todo:
     // 1. 获取该键值对所在的叶子结点
     // 2. 在该叶子结点中删除键值对
     // 3. 如果删除成功需要调用CoalesceOrRedistribute来进行合并或重分配操作，并根据函数返回结果判断是否有结点需要删除
     // 4. 如果需要并发，并且需要删除叶子结点，则需要在事务的delete_page_set中添加删除结点的对应页面；记得处理并发的上锁
     std::scoped_lock latch(root_latch_);
-    auto leaf_node = find_leaf_page(key,Operation::DELETE,transaction).first;
-    leaf_node->remove(key);
-    auto is_need_delete = coalesce_or_redistribute(leaf_node,transaction);
-    if (is_need_delete){
-        release_node_handle(*leaf_node);
-        auto parent = fetch_node(leaf_node->get_parent_page_no()) ;
-        parent->erase_pair(parent->find_child(leaf_node));
-        buffer_pool_manager_->unpin_page(parent->get_page_id(), true);
+    auto [node, found] = find_leaf_page(key, Operation::DELETE, transaction, false);
+    if (!found) {
+        buffer_pool_manager_->unpin_page(node->get_page_id(), false);
+        return false;
     }
-    buffer_pool_manager_->unpin_page(leaf_node->get_page_id(),true);
-    //todo:事务
-    buffer_pool_manager_->flush_all_pages(fd_);
+    node->remove(key);
+    coalesce_or_redistribute(node,transaction,&found);
+    buffer_pool_manager_->unpin_page(node->get_page_id(), true);
     return true;
 }
 

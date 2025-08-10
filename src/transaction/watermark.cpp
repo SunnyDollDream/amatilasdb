@@ -8,16 +8,23 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
-#include "transaction/watermark.h"
-
+#include "../transaction/watermark.h"
 
 auto Watermark::AddTxn(timestamp_t read_ts) -> void {
-    // 添加事务的读时间戳到当前读取集合中
-    current_reads_[read_ts]++;
+    std::lock_guard<std::mutex> lock(latch_);
+  // 添加事务的读时间戳到跟踪映射中
+  current_reads_[read_ts]++;
+  // 更新水位线为最小的读时间戳
+  if (current_reads_.empty()) {
+    watermark_ = commit_ts_;
+  } else {
+    watermark_ = std::min(watermark_, current_reads_.begin()->first);
+  }
 }
 
 auto Watermark::RemoveTxn(timestamp_t read_ts) -> void {
-    // 从当前读取集合中移除事务的读时间戳
+    std::lock_guard<std::mutex> lock(latch_);
+    // 从跟踪映射中移除事务
     auto it = current_reads_.find(read_ts);
     if (it != current_reads_.end()) {
         it->second--;
@@ -26,21 +33,20 @@ auto Watermark::RemoveTxn(timestamp_t read_ts) -> void {
         }
     }
     
-    // 更新水印：找到最小的活跃读时间戳
+    // 重新计算水位线
     if (current_reads_.empty()) {
         watermark_ = commit_ts_;
     } else {
-        watermark_ = std::min(current_reads_.begin()->first, commit_ts_);
+        watermark_ = current_reads_.begin()->first;  // map是有序的，第一个元素是最小值
     }
 }
 
 auto Watermark::UpdateCommitTs(timestamp_t commit_ts) -> void {
+    std::lock_guard<std::mutex> lock(latch_);
     commit_ts_ = commit_ts;
-    // 更新水印：找到最小的活跃读时间戳
+    // 如果没有活跃事务，水位线更新为最新提交时间戳
     if (current_reads_.empty()) {
         watermark_ = commit_ts_;
-    } else {
-        watermark_ = std::min(current_reads_.begin()->first, commit_ts_);
     }
 }
 

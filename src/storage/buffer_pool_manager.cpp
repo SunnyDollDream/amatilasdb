@@ -248,6 +248,16 @@ void BufferPoolManager::flush_all_pages(int fd) {
     }
 }
 
+void BufferPoolManager::flush_all_pages() {
+    for(int i = 0; i < pool_size_; i++) {
+        Page* page = &pages_[i];
+        if (page->is_dirty() && page->get_page_id().page_no != INVALID_PAGE_ID) {
+            flush_page(page->get_page_id());
+        }
+    }
+}
+
+
 void BufferPoolManager::flush_all_dirty_pages() {
     std::scoped_lock lock{latch_};
 

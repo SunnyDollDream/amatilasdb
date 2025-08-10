@@ -75,6 +75,7 @@ class BufferPoolManager {
     bool delete_page(PageId page_id);
 
     void flush_all_pages(int fd);
+void flush_all_pages();
 
     void flush_all_dirty_pages();
 

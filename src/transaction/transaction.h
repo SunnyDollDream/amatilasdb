@@ -17,17 +17,20 @@ See the Mulan PSL v2 for more details. */
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include "read_view.h"
+#include "../common/common.h"
+// #include "transaction_manager.h"
+#include "txn_defs.h"
+#include "../record/rm_defs.h"
 
-#include "common/common.h"
-#include "transaction/txn_defs.h"
-#include "record/rm_defs.h"
+class TransactionManager;
 
 /** 表示此tuple的前一个版本的链接 */
 struct UndoLink {
-  /* 之前的版本可以在其中的事务中找到 */
-  txn_id_t prev_txn_{INVALID_TXN_ID};
-  /* 在 `prev_txn_` 中前一个版本的日志索引 */
-  int prev_log_idx_{0};
+  
+  txn_id_t prev_txn_{INVALID_TXN_ID};// 当前版本的事务ID
+  
+  int prev_log_idx_{0};// 当前版本的日志索引
 
   friend auto operator==(const UndoLink &a, const UndoLink &b) {
     return a.prev_txn_ == b.prev_txn_ && a.prev_log_idx_ == b.prev_log_idx_;
@@ -36,7 +39,7 @@ struct UndoLink {
   friend auto operator!=(const UndoLink &a, const UndoLink &b) { return !(a == b); }
 
   /* Checks if the undo link points to something. */
-  bool IsValid() { return prev_txn_ != INVALID_TXN_ID; }
+  bool IsValid() const { return prev_txn_ != INVALID_TXN_ID; }
 };
 
 struct UndoLog {
@@ -45,12 +48,25 @@ struct UndoLog {
   /* 此撤销日志修改的字段 */
   std::vector<bool> modified_fields_;
   /* 修改后的字段 */
-  std::vector<Value> tuple_;
+  // std::vector<Value> tuple_;
+  RmRecord* tuple_last_;
+  /* 修改前的字段 */
   RmRecord* tuple_test_;
   /* 此撤销日志的时间戳 */
   timestamp_t ts_{INVALID_TS};
   /* 撤销日志的前一个版本 */
   UndoLink prev_version_{};
+  
+  void cleanup() {
+    if(tuple_last_!= nullptr) {
+      delete tuple_last_;
+    }
+    if(tuple_test_!= nullptr) {
+      delete tuple_test_;
+    }
+    tuple_last_ = nullptr;
+    tuple_test_ = nullptr;
+  }
 };
 
 
@@ -66,8 +82,28 @@ class Transaction {
         thread_id_ = std::this_thread::get_id();
     }
 
-    ~Transaction() = default;
+    ~Transaction() {
+        // 释放所有撤销日志中的tuple_test_
+        for (auto& undo_log : undo_logs_) {
+          undo_log.cleanup();
+        }
+        // undo_logs_.clear();
+        for (auto& write_record : *write_set_) {
+          delete write_record;  // 释放 WriteRecord 对象
+        }
+        // write_set_->clear();
+        // index_deleted_page_set_->clear();
+        // index_latch_page_set_->clear();
+        
+    }
 
+    inline void RemoveUndoLog(size_t log_idx) {
+        std::scoped_lock<std::mutex> lck(latch_);
+        if (log_idx < undo_logs_.size()) {
+            undo_logs_[log_idx].cleanup(); // 清理撤销日志中的tuple
+            undo_logs_.erase(undo_logs_.begin() + log_idx);
+        }
+    }
     inline txn_id_t get_transaction_id() { return txn_id_; }
 
     inline std::thread::id get_thread_id() { return thread_id_; }
@@ -99,8 +135,8 @@ class Transaction {
 
     inline timestamp_t get_read_ts() const { return read_ts_; }
     inline timestamp_t get_commit_ts() const { return commit_ts_; }
+    inline void set_read_ts(timestamp_t read_ts) { read_ts_ = read_ts; }
     inline void set_commit_ts(timestamp_t commit_ts) { commit_ts_ = commit_ts; }
-
     /** 修改现有的撤销日志 */
     inline auto ModifyUndoLog(int log_idx, UndoLog new_log) {
         std::scoped_lock<std::mutex> lck(latch_);
@@ -124,8 +160,89 @@ class Transaction {
         return undo_logs_.size();
       }
 
+    template<typename Modifier>
+    inline void ModifyUndoLog(size_t log_idx, Modifier&& modifier) {
+        std::scoped_lock<std::mutex> lck(latch_);
+        if (log_idx < undo_logs_.size()) {
+            modifier(undo_logs_[log_idx]);
+        }
+    }
+    
+    /**
+     * @brief 设置指定撤销日志的时间戳
+     * @param log_idx 撤销日志索引  
+     * @param timestamp 新的时间戳
+     */
+    inline void SetUndoLogTimestamp(size_t log_idx, timestamp_t timestamp) {
+        std::scoped_lock<std::mutex> lck(latch_);
+        if (log_idx < undo_logs_.size()) {
+            undo_logs_[log_idx].ts_ = timestamp;
+        }
+    }
+        /**
+     * @brief 获取或创建事务的ReadView
+     * @param txn_mgr TransactionManager指针，用于获取活跃事务信息
+     * @return std::shared_ptr<ReadView> 事务的ReadView
+     */
+    std::shared_ptr<ReadView> GetReadView(TransactionManager* txn_mgr);
 
-   private:
+    /**
+     * @brief 强制创建新的ReadView（用于RC隔离级别）
+     * @param txn_mgr TransactionManager指针
+     * @return std::shared_ptr<ReadView> 新创建的ReadView
+     */
+    std::shared_ptr<ReadView> CreateFreshReadView(TransactionManager* txn_mgr);
+
+
+    /**
+     * @brief 设置ReadView（用于测试或特殊场景）
+     * @param read_view 要设置的ReadView
+     */
+    void SetReadView(std::shared_ptr<ReadView> read_view) {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        read_view_ = read_view;
+        read_view_created_ = true;
+    }
+
+    /**
+     * @brief 检查是否已创建ReadView
+     * @return bool 是否已创建ReadView
+     */
+    bool HasReadView() const {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        return read_view_created_ && read_view_ != nullptr;
+    }
+
+    /**
+     * @brief 清除ReadView（用于事务结束时清理）
+     */
+    void ClearReadView() {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        read_view_.reset();
+        read_view_created_ = false;
+    }
+
+    /**
+     * @brief 获取当前ReadView（不创建新的）
+     * @return std::shared_ptr<ReadView> 当前ReadView，可能为nullptr
+     */
+    std::shared_ptr<ReadView> GetCurrentReadView() const {
+        std::lock_guard<std::mutex> lock(read_view_mutex_);
+        return read_view_;
+    }
+    size_t get_new_delete_count() const {
+        return new_delete_count_;
+    }
+
+    void add_new_delete_count(size_t count) {
+        new_delete_count_ += count;
+    }
+
+    void clean_new_delete_count() {
+        new_delete_count_ = 0;
+    }
+  private:
+    std::shared_ptr<ReadView> CreateReadView(TransactionManager* txn_mgr);
     bool txn_mode_;                   // 用于标识当前事务为显式事务还是单条SQL语句的隐式事务
     TransactionState state_;          // 事务状态
     IsolationLevel isolation_level_;  // 事务的隔离级别，默认隔离级别为可串行化
@@ -149,4 +266,11 @@ class Transaction {
   std::vector<UndoLog> undo_logs_;
   /** 用于访问事务级撤销日志的锁。 */
   std::mutex latch_;
+    /** ReadView相关成员 */
+  std::shared_ptr<ReadView> read_view_;     // 事务的ReadView
+  bool read_view_created_{false};           // 是否已创建ReadView
+  mutable std::mutex read_view_mutex_;      // 保护ReadView创建的互斥锁
+
+  size_t new_delete_count_ = 0;  // 记录新删除的数量，用于事务提交时的清理
+
 };

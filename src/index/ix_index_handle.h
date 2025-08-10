@@ -188,7 +188,7 @@ class IxIndexHandle {
     void insert_into_parent(IxNodeHandle *old_node, const char *key, IxNodeHandle *new_node, Transaction *transaction);
 
     // for delete
-    bool delete_entry(const char *key, Transaction *transaction);
+    bool delete_entry(const char *key, const Rid *rid,Transaction *transaction);
 
     bool coalesce_or_redistribute(IxNodeHandle *node, Transaction *transaction = nullptr,
                                 bool *root_is_latched = nullptr);
@@ -213,7 +213,20 @@ class IxIndexHandle {
     int get_fd(){
         return fd_;
     }
-
+ bool unique_check(const char *key, Transaction *transaction,Rid *rid = nullptr) {
+        std::scoped_lock<std::mutex> lock(root_latch_);
+        auto[leaf, is_root_latched] = find_leaf_page(key, Operation::FIND, transaction);
+        int index = leaf->lower_bound(key);
+        bool ret = false;
+        //检查是否存在相同的key
+        if(index == leaf->get_size() || ix_compare(key, leaf->get_key(index), file_hdr_->col_types_, file_hdr_->col_lens_) != 0){
+            ret = true;
+        } else if (rid != nullptr) {
+            *rid = *leaf->get_rid(index);
+        }
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        return ret;
+    }
    private:
     // 辅助函数
     void update_root_page_no(page_id_t root) { file_hdr_->root_page_ = root; }

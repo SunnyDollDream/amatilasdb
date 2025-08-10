@@ -84,7 +84,7 @@ class RmFileHandle {
     RmPageHandle create_new_page_handle();
 
     RmPageHandle fetch_page_handle(int page_no) const;
-
+    void insert_record_at_rid(const Rid& rid, char* buf);
    private:
     RmPageHandle create_page_handle();
 

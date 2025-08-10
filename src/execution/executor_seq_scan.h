@@ -16,6 +16,9 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 
+// 声明全局变量
+extern std::unique_ptr<TransactionManager> txn_manager;
+
 class SeqScanExecutor : public AbstractExecutor
 {
 private:
@@ -29,6 +32,7 @@ private:
     Rid rid_;
 
     std::unique_ptr<RecScan> scan_; // table_iterator
+    std::unique_ptr<RmRecord> record_;           // 当前记录
 
     SmManager *sm_manager_;
 
@@ -116,10 +120,13 @@ public:
         scan_ = std::make_unique<RmScan>(fh_);
         while (!scan_->is_end())
         {
-            auto rec = fh_->get_record(scan_->rid(), context_);
-            if (check_cons(fed_conds_, rec.get(), cols_))
+            rid_ = scan_->rid();
+            auto rec = getVisibleRecord(rid_);
+            
+            if (rec != nullptr && check_cons(fed_conds_, rec.get(), cols_))
             {
                 rid_ = scan_->rid();
+                record_ = std::move(rec);  // 保存当前记录
                 break;
             }
             scan_->next();
@@ -131,9 +138,12 @@ public:
         scan_->next();
         while (!scan_->is_end())
         {
-            auto rec = fh_->get_record(scan_->rid(), context_);
-            if (check_cons(fed_conds_, rec.get(), cols_))
+            rid_ = scan_->rid();
+            auto rec = getVisibleRecord(rid_);
+        
+            if (rec != nullptr && check_cons(fed_conds_, rec.get(), cols_))
             {
+                record_ = std::move(rec);  // 保存当前记录
                 rid_ = scan_->rid();
                 break;
             }
@@ -143,7 +153,12 @@ public:
 
     std::unique_ptr<RmRecord> Next() override
     {
-        return fh_->get_record(rid_, context_);
+        if (scan_->is_end() || !record_) {
+            return nullptr;
+        }
+        
+        // 返回当前位置的可见记录
+        return std::make_unique<RmRecord>(*record_);
     }
 
     size_t tupleLen() const override
@@ -170,4 +185,41 @@ public:
     }
 
     Rid &rid() override { return rid_; }
+
+        std::unique_ptr<RmRecord> getVisibleRecord(const Rid& rid) {
+        // if (context_->txn_->get_txn_mode() && txn_manager != nullptr) {
+        // 使用ReadView接口进行可见性检查
+        auto read_view = context_->txn_->GetReadView(txn_manager.get());
+        auto version_link = txn_manager->GetVersionLink(rid);
+        if(!version_link ){// 没有版本链，可能是从磁盘中加载来的，返回基础记录
+            return fh_->get_record(rid, context_);  
+        }
+        if (read_view->IsVisible(version_link->last_txn_id_)) {
+            // 记录可见，返回当前版本
+            return version_link->last_is_deleted_? nullptr : fh_->get_record(rid, context_);
+        }
+
+        auto visibility_result = txn_manager->GetTupleVisibility(rid, context_->txn_);
+        
+        if (!visibility_result.is_visible) {
+            return nullptr;  // 记录不可见
+        }
+        
+        if (visibility_result.is_current_txn_version) {
+            // 当前事务的修改，读取当前版本
+            return fh_->get_record(rid, context_);
+        }
+        
+        if (visibility_result.visible_record.has_value()) {
+            // 返回历史可见版本
+            return std::make_unique<RmRecord>(*visibility_result.visible_record);
+        }
+        
+        // 基础版本
+        return fh_->get_record(rid, context_);
+        // } else {
+        //     // 非事务模式，直接读取
+        //     return fh_->get_record(rid, context_);
+        // }
+    }
 };

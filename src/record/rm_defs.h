@@ -10,8 +10,8 @@ See the Mulan PSL v2 for more details. */
 
 #pragma once
 
-#include "defs.h"
-#include "storage/buffer_pool_manager.h"
+#include "../defs.h"
+#include "../storage/buffer_pool_manager.h"
 
 constexpr int RM_NO_PAGE = -1;
 constexpr int RM_FILE_HDR_PAGE = 0;
@@ -52,6 +52,13 @@ struct RmRecord {
 
     RmRecord() = default;
 
+    RmRecord(char *data_, int size_) {
+        size = size_;
+        data = new char[size_];
+        memcpy(data, data_, size_);
+        allocated_ = true;
+    }
+
     RmRecord(const RmRecord& other) {
         size = other.size;
         data = new char[size];
@@ -61,18 +68,30 @@ struct RmRecord {
 
 
     RmRecord &operator=(const RmRecord& other) {
-        if (this != &other) {
-            if(allocated_) {
-                delete[] data;
-            }
-            size = other.size;
-            data = new char[size];
-            memcpy(data, other.data, size);
-            allocated_ = true;
-        }
+        size = other.size;
+        data = new char[size];
+        memcpy(data, other.data, size);
+        allocated_ = true;
         return *this;
     };
 
+    bool operator == (const RmRecord& other) const {
+        if(!allocated_ || size != other.size) return false;
+        return memcmp(data, other.data, size) == 0;
+    };
+    size_t hash() const {
+        if (!allocated_ || data == nullptr) {
+            return std::hash<int>{}(size);
+        }
+        
+        
+        size_t hash = 2166136261u;
+        for (int i = 0; i < size; i++) {
+            hash ^= static_cast<size_t>(data[i]);
+            hash *= 16777619u;
+        }
+        return hash;
+    }
     RmRecord(int size_) {
         size = size_;
         data = new char[size_];
@@ -97,10 +116,9 @@ struct RmRecord {
         }
         data = new char[size];
         memcpy(data, data_ + sizeof(int), size);
-        allocated_ = true;
     }
 
-    ~RmRecord() {
+    virtual ~RmRecord() {
         if(allocated_) {
             delete[] data;
         }
@@ -108,3 +126,12 @@ struct RmRecord {
         data = nullptr;
     }
 };
+
+namespace std {
+    template<>
+    struct hash<RmRecord> {
+        size_t operator()(const RmRecord& record) const {
+            return record.hash();
+        }
+    };
+}

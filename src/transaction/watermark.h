@@ -13,7 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include <map>
 #include <unordered_map>
 
-#include "transaction/transaction.h"
+#include "../transaction/transaction.h"
 
 
 /**
@@ -33,9 +33,9 @@ public:
 
   timestamp_t GetWatermark();
 
-  mutable timestamp_t commit_ts_;
+  mutable timestamp_t commit_ts_;//最新提交时间戳
 
-  timestamp_t watermark_;
-
-  std::map<timestamp_t, int> current_reads_;
+  timestamp_t watermark_;//当前水位线时间戳
+  std::mutex latch_; // 保护当前水位线的互斥锁
+  std::map<timestamp_t, int> current_reads_;//活跃事务读时间戳集合
 };
