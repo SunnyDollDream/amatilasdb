@@ -48,7 +48,8 @@ typedef enum PlanTag{
     T_Sort,
     T_Projection,
     T_Aggregate,
-    T_Explain
+    T_Explain,
+    T_LOAD,
 } PlanTag;
 
 // 查询执行计划
@@ -245,8 +246,14 @@ class OtherPlan : public Plan
             Plan::tag = tag;
             tab_name_ = std::move(tab_name);            
         }
+        OtherPlan(PlanTag tag, std::string tab_name, std::string path) {
+            Plan::tag = tag;
+            tab_name_ = std::move(tab_name);
+            path_ = std::move(path);
+        }
         ~OtherPlan(){}
         std::string tab_name_;
+        std::string path_;
 };
 
 // Set Knob Plan

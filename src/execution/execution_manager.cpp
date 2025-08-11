@@ -162,6 +162,11 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
                 *(context->offset_) += success_msg.length();
                 break;
             }
+            case T_LOAD: {
+                context->txn_ = txn_mgr_->get_transaction(*txn_id);
+                sm_manager_->load_data(x->tab_name_, x->path_);
+                break;
+            }
             default:
                 throw InternalError("Unexpected field type");
                 break;                        

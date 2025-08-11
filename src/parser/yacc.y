@@ -22,7 +22,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF LOAD
 
 //AGG OPS
 %token AVG SUM COUNT MAX MIN
@@ -35,12 +35,13 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGI
 
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
+%token <sv_path> PATH_VALUE
 %token <sv_int> VALUE_INT
 %token <sv_float> VALUE_FLOAT
 %token <sv_bool> VALUE_BOOL
 
 // specify types for non-terminal symbol
-%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt
+%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt loadStmt
 %type <sv_field> field
 %type <sv_fields> fieldList
 %type <sv_type_len> type
@@ -113,6 +114,7 @@ stmt:
     |   dml
     |   txnStmt
     |   setStmt
+    |   loadStmt
     ;
 
 txnStmt:
@@ -135,6 +137,13 @@ txnStmt:
     | CREATE STATIC_CHECKPOINT
     {
         $$ = std::make_shared<CreateCheckpoint>();
+    }
+    ;
+
+loadStmt:
+        LOAD PATH_VALUE INTO tbName
+    {
+        $$ = std::make_shared<LoadStmt>($2, $4);
     }
     ;
 

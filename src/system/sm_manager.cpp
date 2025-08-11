@@ -18,6 +18,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record/rm.h"
 #include "record_printer.h"
+#include <sys/mman.h>
 
 /**
  * @description: 判断是否为一个文件夹
@@ -514,4 +515,108 @@ void SmManager::redo_index(const std::string &tab_name,
     printf("    Failed to rebuild index %s: %s\n", index_name.c_str(),
            e.what());
   }
+}
+
+void SmManager::load_data(const std::string &tab_name, const std::string &path) {
+    is_load = true;
+    TabMeta tab_ = db_.get_table(tab_name);
+
+    int fd = open(path.c_str(), O_RDONLY);
+    if (fd == -1) {
+        throw  RMDBError("Failed to open file.");
+//        logger.log(ERROR, );
+        return;
+    }
+
+    size_t size = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+
+    char *data = static_cast<char *>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+    if (data == MAP_FAILED) {
+        close(fd);
+        throw RMDBError("Failed to map file.");
+//        logger.log(ERROR, );
+        return;
+    }
+
+    close(fd);
+
+    const char *line_start = data;
+    const char *line_end = nullptr;
+
+    line_end = std::strchr(line_start, '\n');
+    if (line_end) line_start = line_end + 1;
+
+    auto fh_ = fhs_.at(tab_name).get();
+    auto ixm = db_.tabs_[tab_name].indexes;
+    std::vector<IxIndexHandle *> ix;
+    for (auto &index: ixm) {
+        ix.emplace_back(ihs_.at(get_ix_manager()->get_index_name(tab_name, index.cols)).get());
+    }
+    while (line_start < data + size) {
+        line_end = std::strchr(line_start, '\n');
+        if (!line_end) line_end = data + size;
+
+        const char *col_start = line_start;
+        size_t col_index = 0;
+        RmRecord rec(fh_->get_file_hdr().record_size);
+
+        for (const char *p = line_start; p <= line_end; ++p) {
+            if (*p == ',' || p == line_end) {
+                if (col_index >= tab_.cols.size()) {
+                    munmap(data, size);
+                    throw std::runtime_error("Column count in file exceeds table definition");
+                }
+
+                const ColMeta &col_meta = tab_.cols[col_index];
+                Value val;
+
+                switch (col_meta.type) {
+                    case TYPE_INT:
+                        val.set_int(std::strtol(col_start, nullptr, 10));
+                        break;
+                    case TYPE_FLOAT:
+                        val.set_float(std::strtof(col_start, nullptr));
+                        break;
+                    case TYPE_STRING:
+                        val.set_str(std::string(col_start, p - col_start));
+                        break;
+                    default:
+                        munmap(data, size);
+                        throw std::runtime_error("Unsupported column type");
+                }
+
+                if (col_meta.type != val.type) {
+                    munmap(data, size);
+                    throw IncompatibleTypeError(coltype2str(col_meta.type), coltype2str(val.type));
+                }
+                val.init_raw(col_meta.len);
+                memcpy(rec.data + col_meta.offset, val.raw->data, col_meta.len);
+
+                col_start = p + 1;
+                col_index++;
+            }
+        }
+
+        if (col_index != tab_.cols.size()) {
+            munmap(data, size);
+            throw RMDBError("Column count in file does not match table definition");
+        }
+
+        Rid rid = fh_->insert_record_plus(rec.data, nullptr);
+        int i = 0;
+        for (auto &index: ixm) {
+            char node_key[index.col_tot_len];
+            int offset = 0;
+            for (size_t i = 0; i < index.col_num; ++i) {
+                memcpy(node_key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
+                offset += index.cols[i].len;
+            }
+            ix[i]->insert_entry_load(node_key, rid, nullptr);
+            i++;
+        }
+        line_start = line_end + 1;
+    }
+    munmap(data, size);
+    is_load = false;
 }

@@ -263,6 +263,20 @@ namespace ast {
                 tab_name(std::move(tab_name_)), set_clauses(std::move(set_clauses_)), conds(std::move(conds_)) {}
     };
 
+    class LoadStmt : public TreeNode {
+    public:
+        LoadStmt(const std::string &file, const std::string &table)
+                : file_(file), table_(table) {
+        }
+
+        std::string file() const { return file_; }
+        std::string table() const { return table_; }
+
+    private:
+        std::string file_;
+        std::string table_;
+    };
+
     struct JoinExpr : public TreeNode {
         std::string left;
         std::string right;
@@ -366,6 +380,7 @@ namespace ast {
         bool                     sv_bool;
         OrderByDir               sv_orderby_dir;
         std::vector<std::string> sv_strs;
+        std::string sv_path;
 
         std::shared_ptr<TreeNode> sv_node;
 
