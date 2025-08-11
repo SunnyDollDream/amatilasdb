@@ -38,18 +38,10 @@ class Optimizer {
         } else if (auto x = std::dynamic_pointer_cast<ast::ShowTables>(query->parse)) {
             // show tables;
             return std::make_shared<OtherPlan>(T_ShowTable, std::string());
-        }
-
-
-
-        else if (auto x = std::dynamic_pointer_cast<ast::ShowIndex>(query->parse)){
+        } else if (auto x = std::dynamic_pointer_cast<ast::ShowIndex>(query->parse)){
             //show index;
             return std::make_shared<OtherPlan>(T_ShowIndex, x->tab_name);
-        }
-
-
-
-        else if (auto x = std::dynamic_pointer_cast<ast::DescTable>(query->parse)) {
+        } else if (auto x = std::dynamic_pointer_cast<ast::DescTable>(query->parse)) {
             // desc table;
             return std::make_shared<OtherPlan>(T_DescTable, x->tab_name);
         } else if (auto x = std::dynamic_pointer_cast<ast::TxnBegin>(query->parse)) {
@@ -64,6 +56,9 @@ class Optimizer {
         } else if (auto x = std::dynamic_pointer_cast<ast::TxnRollback>(query->parse)) {
             // rollback;
             return std::make_shared<OtherPlan>(T_Transaction_rollback, std::string());
+        }else if (auto x = std::dynamic_pointer_cast<ast::LoadStmt>(query->parse)) {
+            // LOAD
+            return std::make_shared<OtherPlan>(T_LOAD, x->table(), x->file());
         } else if (auto x = std::dynamic_pointer_cast<ast::SetStmt>(query->parse)) {
             // Set Knob Plan
             return std::make_shared<SetKnobPlan>(x->set_knob_type_, x->bool_val_);

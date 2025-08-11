@@ -40,6 +40,7 @@ value_int {sign}?{digit}+
 value_float {sign}?{digit}+\.({digit}+)?
 value_string '[^']*'
 single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
+path ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 
 %x STATE_COMMENT
 
@@ -102,6 +103,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "EXPLAIN" { return EXPLAIN; }
 "OUTPUT_FILE"     { return OUTPUT_FILE; }
 "OFF"             { return OFF; }
+"LOAD" { return LOAD; }
 "TRUE" {
     yylval->sv_bool = true;
     return VALUE_BOOL; 
@@ -132,6 +134,10 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 {value_string} {
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
+}
+{path} {
+    yylval->sv_path = yytext;
+    return PATH_VALUE;
 }
     /* EOF */
 <<EOF>> { return T_EOF; }

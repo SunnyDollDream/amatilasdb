@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include <signal.h>
 #include <unistd.h>
 #include <atomic>
+#include <sys/mman.h>
 
 #include "errors.h"
 #include "optimizer/optimizer.h"
@@ -30,6 +31,9 @@ See the Mulan PSL v2 for more details. */
 
 // 定义全局变量：控制输出文件开关
 bool g_enable_output_file = true;
+
+std::vector<std::thread> load_threads_pool;
+std::mutex load_threads_pool_mutex;
 
 static bool should_exit = false;
 
@@ -71,6 +75,110 @@ void SetTransaction(txn_id_t *txn_id, Context *context)
         *txn_id = context->txn_->get_transaction_id();
         context->txn_->set_txn_mode(false);
     }
+}
+
+void load_data(const std::string &tab_name, const std::string &path) {
+    is_load = true;
+    TabMeta tab_ = sm_manager->db_.get_table(tab_name);
+
+    int fd = open(path.c_str(), O_RDONLY);
+    if (fd == -1) {
+        throw  RMDBError("Failed to open file.");
+//        logger.log(ERROR, );
+        return;
+    }
+
+    size_t size = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+
+    char *data = static_cast<char *>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+    if (data == MAP_FAILED) {
+        close(fd);
+        throw RMDBError("Failed to map file.");
+//        logger.log(ERROR, );
+        return;
+    }
+
+    close(fd);
+
+    const char *line_start = data;
+    const char *line_end = nullptr;
+
+    line_end = std::strchr(line_start, '\n');
+    if (line_end) line_start = line_end + 1;
+
+    auto fh_ = sm_manager->fhs_.at(tab_name).get();
+    auto ixm = sm_manager->db_.tabs_[tab_name].indexes;
+    std::vector<IxIndexHandle *> ix;
+    for (auto &index: ixm) {
+        ix.emplace_back(sm_manager->ihs_.at(sm_manager->get_ix_manager()->get_index_name(tab_name, index.cols)).get());
+    }
+    while (line_start < data + size) {
+        line_end = std::strchr(line_start, '\n');
+        if (!line_end) line_end = data + size;
+
+        const char *col_start = line_start;
+        size_t col_index = 0;
+        RmRecord rec(fh_->get_file_hdr().record_size);
+
+        for (const char *p = line_start; p <= line_end; ++p) {
+            if (*p == ',' || p == line_end) {
+                if (col_index >= tab_.cols.size()) {
+                    munmap(data, size);
+                    throw std::runtime_error("Column count in file exceeds table definition");
+                }
+
+                const ColMeta &col_meta = tab_.cols[col_index];
+                Value val;
+
+                switch (col_meta.type) {
+                    case TYPE_INT:
+                        val.set_int(std::strtol(col_start, nullptr, 10));
+                        break;
+                    case TYPE_FLOAT:
+                        val.set_float(std::strtof(col_start, nullptr));
+                        break;
+                    case TYPE_STRING:
+                        val.set_str(std::string(col_start, p - col_start));
+                        break;
+                    default:
+                        munmap(data, size);
+                        throw std::runtime_error("Unsupported column type");
+                }
+
+                if (col_meta.type != val.type) {
+                    munmap(data, size);
+                    throw IncompatibleTypeError(coltype2str(col_meta.type), coltype2str(val.type));
+                }
+                val.init_raw(col_meta.len);
+                memcpy(rec.data + col_meta.offset, val.raw->data, col_meta.len);
+
+                col_start = p + 1;
+                col_index++;
+            }
+        }
+
+        if (col_index != tab_.cols.size()) {
+            munmap(data, size);
+            throw RMDBError("Column count in file does not match table definition");
+        }
+
+        Rid rid = fh_->insert_record_plus(rec.data, nullptr);
+        int i = 0;
+        for (auto &index: ixm) {
+            char node_key[index.col_tot_len];
+            int offset = 0;
+            for (size_t i = 0; i < index.col_num; ++i) {
+                memcpy(node_key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
+                offset += index.cols[i].len;
+            }
+            ix[i]->insert_entry_load(node_key, rid, nullptr);
+            i++;
+        }
+        line_start = line_end + 1;
+    }
+    munmap(data, size);
+    is_load = false;
 }
 
 void *client_handler(void *sock_fd)
@@ -121,6 +229,71 @@ void *client_handler(void *sock_fd)
             std::cout << "Server crash" << std::endl;
             exit(1);
         }
+        if (strncmp(data_recv, "load", 4) == 0) {
+            std::string str(data_recv);
+            int path_end = str.find(" into ");
+            //提取表名和文件路径
+            std::string path = str.substr(5, path_end - 5);
+            int table_name_start = path_end + 6;
+            int table_name_end = str.find(";");
+            std::string table_name = str.substr(table_name_start, table_name_end - table_name_start);
+
+            load_threads_pool_mutex.lock();
+            load_threads_pool.push_back(std::thread(load_data,table_name,path));
+            load_threads_pool_mutex.unlock();
+
+            // 添加成功响应消息
+            std::string success_msg = "Load command executed successfully\n";
+            memcpy(data_send, success_msg.c_str(), success_msg.length());
+            data_send[success_msg.length()] = '\0';
+            offset = success_msg.length();
+
+            if (write(fd, data_send, offset + 1) == -1) {
+                break;
+            }
+            continue;
+        }
+        while (true) {
+            if (load_threads_pool.size() == 0) {
+                break;
+            }
+            for (auto it = load_threads_pool.begin();
+                 it != load_threads_pool.end(); it++) {
+                if (it->joinable()) {
+                    it->join();
+                }
+            }
+            // 删除已经join的线程
+            load_threads_pool_mutex.lock();
+            load_threads_pool.erase(std::remove_if(load_threads_pool.begin(),
+                                                   load_threads_pool.end(),
+                                                   [](std::thread &t) {
+                                                       return !t.joinable();
+                                                   }), load_threads_pool.end());
+            load_threads_pool_mutex.unlock();
+        }
+//        // 当输入的命令不为load且当前有正在执行load操作的线程时,阻塞其他命令
+//        if(strncmp(data_recv, "load", 4) != 0 && load_threads_pool.size() != 0){
+//            while (true) {
+//                if (load_threads_pool.size() == 0) {
+//                    break;
+//                }
+//                for (auto it = load_threads_pool.begin();
+//                     it != load_threads_pool.end(); it++) {
+//                    if (it->joinable()) {
+//                        it->join();
+//                    }
+//                }
+//                // 删除已经join的线程
+//                load_threads_pool_mutex.lock();
+//                load_threads_pool.erase(std::remove_if(load_threads_pool.begin(),
+//                                                       load_threads_pool.end(),
+//                                                       [](std::thread &t) {
+//                                                           return !t.joinable();
+//                                                       }), load_threads_pool.end());
+//                load_threads_pool_mutex.unlock();
+//            }
+//        }
         std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
 
         memset(data_send, '\0', BUFFER_LENGTH);
@@ -128,7 +301,7 @@ void *client_handler(void *sock_fd)
 
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
-                SetTransaction(&txn_id, context);
+        SetTransaction(&txn_id, context);
 
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
@@ -200,7 +373,7 @@ void *client_handler(void *sock_fd)
             data_send[error_msg.length() + 1] = '\0';
             offset = error_msg.length() + 1;
 
-            
+
             if (g_enable_output_file) {
                 std::cout << "Parser Error能够写入output文件" << g_enable_output_file <<std::endl;
                 std::fstream outfile;

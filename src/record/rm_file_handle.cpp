@@ -8,7 +8,10 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+#include <shared_mutex>
 #include "rm_file_handle.h"
+
+std::shared_mutex rm_file_handle_mutex;
 
 void update_file_hdr(DiskManager* disk_manager, int fd, const RmFileHdr& file_hdr) {
     disk_manager->write_page(fd, RM_FILE_HDR_PAGE, (char*)&file_hdr, sizeof(RmFileHdr));
@@ -86,7 +89,30 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
 
     return rid;
 }
+Rid RmFileHandle::insert_record_plus(char *buf, Context *context) {
+    std::unique_lock<std::shared_mutex> lock(rm_file_handle_mutex);
+    RmPageHandle page_handle = create_page_handle();
 
+    int record_size = file_hdr_.record_size;
+    int record_nums = file_hdr_.num_records_per_page;
+    int slot_no = Bitmap::first_bit(false, page_handle.bitmap, record_nums);
+    // 如果找不到空闲位置
+    if (slot_no == record_nums) {
+        throw std::exception();
+    }
+
+    char *slot_ptr = page_handle.get_slot(slot_no);
+    std::memcpy(slot_ptr, buf, record_size);
+
+    Bitmap::set(page_handle.bitmap, slot_no);
+
+    if (++page_handle.page_hdr->num_records == record_nums) {
+        file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+    }
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
+
+    return Rid{page_handle.page->get_page_id().page_no, slot_no};
+}
 /**
  * @description: 在当前表中的指定位置插入一条记录
  * @param {Rid&} rid 要插入记录的位置
