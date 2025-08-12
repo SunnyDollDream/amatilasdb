@@ -243,7 +243,7 @@ class OtherPlan : public Plan
         OtherPlan(PlanTag tag, std::string tab_name)
         {
             Plan::tag = tag;
-            tab_name_ = std::move(tab_name);            
+            tab_name_ = std::move(tab_name);
         }
         ~OtherPlan(){}
         std::string tab_name_;

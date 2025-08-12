@@ -161,7 +161,7 @@ class DbMeta {
 
    private:
     std::string name_;                      // 数据库名称
-    std::map<std::string, TabMeta> tabs_;   // 数据库中包含的表
+    // 数据库中包含的表
 
    public:
     // DbMeta(std::string name) : name_(name) {}
@@ -202,4 +202,6 @@ class DbMeta {
         }
         return is;
     }
+
+    std::map<std::string, TabMeta> tabs_;
 };

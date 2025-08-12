@@ -20,6 +20,8 @@ See the Mulan PSL v2 for more details. */
 
 // 全局变量：控制输出文件开关
 extern bool g_enable_output_file;
+inline std::vector<std::shared_ptr<RmRecord> > record_pool;
+inline bool is_init = false;
 
 struct TabCol {
     std::string tab_name;
@@ -132,10 +134,31 @@ struct Value {
         }
         return seed;
     }
+    void initialize_record_pool() {
+        for (int len = 1; len <= 128; ++len) {
+            record_pool.emplace_back(std::make_shared<RmRecord>(len));
+        }
+    }
+    std::shared_ptr<RmRecord> get_record_from_pool(int len) {
+        if (len >= 1 && len <= 128) {
+            return record_pool[len - 1];
+        }
+        return std::make_shared<RmRecord>(len);
+    }
 
     void init_raw(int len) {
         assert(raw == nullptr);
-        raw = std::make_shared<RmRecord>(len);
+        if (is_load) {
+            if (!is_init) {
+                initialize_record_pool();
+                is_init = true;
+                std::cout<<"Init record pool";
+//                logger.log(INFO, );
+            }
+            raw = get_record_from_pool(len);
+        } else {
+            raw = std::make_shared<RmRecord>(len);
+        }
         if (type == TYPE_INT) {
             assert(len == sizeof(int));
             *(int *)(raw->data) = int_val;
