@@ -355,7 +355,40 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     buffer_pool_manager_->unpin_page(leaf_node->get_page_id(), if_success);
     return leaf_node->get_page_no();
 }
+page_id_t IxIndexHandle::insert_entry_load(const char *key, const Rid &value, Transaction *transaction) {
+    auto entry = find_leaf_page(key, Operation::INSERT, transaction);
+    IxNodeHandle *leaf = entry.first;
+    if (!entry.first) {
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        delete leaf;
+        throw IndexEntryNotFoundError();
+    }
 
+    int cur_size = leaf->get_size();
+    leaf->insert(key, value);
+    maintain_parent(leaf);
+
+    if (leaf->get_size() == cur_size) {
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        delete leaf;
+        throw InternalError("Non-unique index!");
+    }
+
+    if (leaf->get_size() == leaf->get_max_size()) {
+        IxNodeHandle *new_node = split(leaf);
+        if (leaf->get_page_no() == file_hdr_->last_leaf_) {
+            file_hdr_->last_leaf_ = new_node->get_page_no();
+        }
+        insert_into_parent(leaf, new_node->get_key(0), new_node, transaction);
+        buffer_pool_manager_->unpin_page(new_node->get_page_id(), true);
+        delete new_node;
+    }
+
+    auto page_id = leaf->get_page_no();
+    buffer_pool_manager_->unpin_page(leaf->get_page_id(), true);
+    delete leaf;
+    return page_id;
+}
 /**
  * @brief 用于删除B+树中含有指定key的键值对
  * @param key 要删除的key值

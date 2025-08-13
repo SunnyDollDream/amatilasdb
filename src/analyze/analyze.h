@@ -38,8 +38,6 @@ class Query{
     std::vector<SetClause> set_clauses;
     //insert 的values值
     std::vector<Value> values;
-    // load 的文件名
-    std::string file_name;
     // 谓词下推：每个表的单表谓词
     std::map<std::string, std::vector<Condition>> table_predicates;
     // 谓词下推：连接谓词
