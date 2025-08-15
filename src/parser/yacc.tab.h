@@ -35,8 +35,8 @@
    especially those whose name start with YY_ or yy_.  They are
    private implementation details that can be changed or removed.  */
 
-#ifndef YY_YY_HOME_WANGZE_CAONIMIAOBI_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
-# define YY_YY_HOME_WANGZE_CAONIMIAOBI_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
+#ifndef YY_YY_HOME_SUNNYDOLL_CLIONPROJECTS_TEMP_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
+# define YY_YY_HOME_SUNNYDOLL_CLIONPROJECTS_TEMP_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED
 /* Debug traces.  */
 #ifndef YYDEBUG
 # define YYDEBUG 0
@@ -96,24 +96,23 @@ extern int yydebug;
     EXPLAIN = 297,                 /* EXPLAIN  */
     OUTPUT_FILE = 298,             /* OUTPUT_FILE  */
     OFF = 299,                     /* OFF  */
-    LOAD = 300,                    /* LOAD  */
-    AVG = 301,                     /* AVG  */
-    SUM = 302,                     /* SUM  */
-    COUNT = 303,                   /* COUNT  */
-    MAX = 304,                     /* MAX  */
-    MIN = 305,                     /* MIN  */
-    AS = 306,                      /* AS  */
-    GROUP = 307,                   /* GROUP  */
-    HAVING = 308,                  /* HAVING  */
-    LEQ = 309,                     /* LEQ  */
-    NEQ = 310,                     /* NEQ  */
-    GEQ = 311,                     /* GEQ  */
-    T_EOF = 312,                   /* T_EOF  */
-    IDENTIFIER = 313,              /* IDENTIFIER  */
-    VALUE_STRING = 314,            /* VALUE_STRING  */
-    VALUE_INT = 315,               /* VALUE_INT  */
-    VALUE_FLOAT = 316,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 317               /* VALUE_BOOL  */
+    AVG = 300,                     /* AVG  */
+    SUM = 301,                     /* SUM  */
+    COUNT = 302,                   /* COUNT  */
+    MAX = 303,                     /* MAX  */
+    MIN = 304,                     /* MIN  */
+    AS = 305,                      /* AS  */
+    GROUP = 306,                   /* GROUP  */
+    HAVING = 307,                  /* HAVING  */
+    LEQ = 308,                     /* LEQ  */
+    NEQ = 309,                     /* NEQ  */
+    GEQ = 310,                     /* GEQ  */
+    T_EOF = 311,                   /* T_EOF  */
+    IDENTIFIER = 312,              /* IDENTIFIER  */
+    VALUE_STRING = 313,            /* VALUE_STRING  */
+    VALUE_INT = 314,               /* VALUE_INT  */
+    VALUE_FLOAT = 315,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 316               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
@@ -140,4 +139,4 @@ struct YYLTYPE
 int yyparse (void);
 
 
-#endif /* !YY_YY_HOME_WANGZE_CAONIMIAOBI_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED  */
+#endif /* !YY_YY_HOME_SUNNYDOLL_CLIONPROJECTS_TEMP_DB2025_AMATILASDB_SRC_PARSER_YACC_TAB_H_INCLUDED  */

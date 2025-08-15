@@ -1,6 +1,6 @@
-#line 2 "lex.yy.cpp"
+#line 2 "/home/sunnydoll/CLionProjects/temp/db2025-amatilasdb/src/parser/lex.yy.cpp"
 
-#line 4 "lex.yy.cpp"
+#line 4 "/home/sunnydoll/CLionProjects/temp/db2025-amatilasdb/src/parser/lex.yy.cpp"
 
 #define  YY_INT_ALIGNED short int
 
@@ -693,9 +693,9 @@ char *yytext;
         } \
     }
 
-#line 697 "lex.yy.cpp"
+#line 697 "/home/sunnydoll/CLionProjects/temp/db2025-amatilasdb/src/parser/lex.yy.cpp"
 
-#line 699 "lex.yy.cpp"
+#line 699 "/home/sunnydoll/CLionProjects/temp/db2025-amatilasdb/src/parser/lex.yy.cpp"
 
 #define INITIAL 0
 #define STATE_COMMENT 1
@@ -933,7 +933,7 @@ YY_DECL
 
 #line 48 "lex.l"
     /* block comment */
-#line 937 "lex.yy.cpp"
+#line 937 "/home/sunnydoll/CLionProjects/temp/db2025-amatilasdb/src/parser/lex.yy.cpp"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -1268,7 +1268,7 @@ YY_RULE_SETUP
 case 55:
 YY_RULE_SETUP
 #line 106 "lex.l"
-{ 
+{
     yylval->sv_bool = true;
     return VALUE_BOOL; 
 }
@@ -1359,7 +1359,7 @@ YY_RULE_SETUP
 #line 146 "lex.l"
 ECHO;
 	YY_BREAK
-#line 1363 "lex.yy.cpp"
+#line 1363 "/home/sunnydoll/CLionProjects/temp/db2025-amatilasdb/src/parser/lex.yy.cpp"
 
 	case YY_END_OF_BUFFER:
 		{
