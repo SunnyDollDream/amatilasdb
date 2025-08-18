@@ -22,7 +22,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC DESC_ORDER ORDER BY IN LIMIT
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF LOAD
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN SEMI ANTI ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE STATIC_CHECKPOINT EXPLAIN OUTPUT_FILE OFF LOAD
 
 //AGG OPS
 %token AVG SUM COUNT MAX MIN
@@ -573,6 +573,23 @@ tableList:
         $$.tables.push_back($4);
         $$.joins = $1.joins;
         $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$7}, SEMI_JOIN));
+        $$.table_aliases = $1.table_aliases;
+        $$.table_aliases[$5] = $4;
+    }
+    |   tableList ANTI JOIN tbName ON condition
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($4);
+        $$.joins = $1.joins;
+        $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$6}, ANTI_JOIN));
+        $$.table_aliases = $1.table_aliases;
+    }
+    |   tableList ANTI JOIN tbName IDENTIFIER ON condition
+    {
+        $$.tables = $1.tables;
+        $$.tables.push_back($4);
+        $$.joins = $1.joins;
+        $$.joins.push_back(std::make_shared<JoinExpr>($1.tables.back(), $4, std::vector<std::shared_ptr<BinaryExpr>>{$7}, ANTI_JOIN));
         $$.table_aliases = $1.table_aliases;
         $$.table_aliases[$5] = $4;
     }

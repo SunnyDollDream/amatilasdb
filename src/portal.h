@@ -29,6 +29,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_aggregate.h"
 #include "execution/executor_filter.h"
 #include "common/common.h"
+#include "execution/executor_anti_join.h"
 
 typedef enum portalTag{
     PORTAL_Invalid_Query = 0,
@@ -204,8 +205,13 @@ class Portal
             
             if (x->tag == T_SemiJoin) {
                 std::unique_ptr<AbstractExecutor> join = std::make_unique<SemiJoinExecutor>(
-                                    std::move(left), 
+                                    std::move(left),
                                     std::move(right), std::move(x->conds_));
+                return join;
+            }else if (x->tag == T_AntiJoin) {
+                std::unique_ptr<AbstractExecutor> join = std::make_unique<AntiJoinExecutor>(
+                        std::move(left),
+                        std::move(right), std::move(x->conds_));
                 return join;
             } else {
                 std::unique_ptr<AbstractExecutor> join = std::make_unique<NestedLoopJoinExecutor>(

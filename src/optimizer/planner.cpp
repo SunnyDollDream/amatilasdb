@@ -309,16 +309,20 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
 {
     auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
     std::vector<std::string> tables = query->tables;
-    
+
     bool has_semi_join = false;
+    bool has_anti_join = false;
     for (const auto& join_expr : x->jointree) {
         if (join_expr->type == SEMI_JOIN) {
             has_semi_join = true;
             break;
+        }else if (join_expr->type == ANTI_JOIN) {
+            has_anti_join = true;
+            break;
         }
     }
 
-    if (has_semi_join) {
+    if (has_semi_join || has_anti_join) {
         return make_one_rel_with_jointree(query);
     }
 
@@ -584,6 +588,8 @@ std::shared_ptr<Plan> Planner::make_one_rel_with_jointree(std::shared_ptr<Query>
             // 根据连接类型创建相应的Plan
             if (join_expr->type == SEMI_JOIN) {
                 result_plan = std::make_shared<JoinPlan>(T_SemiJoin, std::move(result_plan), std::move(right_plan), join_conds);
+            }if (join_expr->type == ANTI_JOIN) {
+                result_plan = std::make_shared<JoinPlan>(T_AntiJoin, std::move(result_plan), std::move(right_plan), join_conds);
             } else {
                 result_plan = std::make_shared<JoinPlan>(T_NestLoop, std::move(result_plan), std::move(right_plan), join_conds);
             }
@@ -883,7 +889,7 @@ std::shared_ptr<Query> Planner::optimize_join_reordering(std::shared_ptr<Query> 
     }
     //半连接取消重排
     for (const auto& join_expr : select_stmt->jointree) {
-        if (join_expr->type == SEMI_JOIN) {
+        if (join_expr->type == SEMI_JOIN || join_expr->type == ANTI_JOIN) {
             return query;  // 直接返回，不进行重排序
         }
     }

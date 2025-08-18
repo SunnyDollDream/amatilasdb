@@ -44,6 +44,7 @@ typedef enum PlanTag{
     T_Filter,
     T_NestLoop,
     T_SemiJoin,     // semi join
+    T_AntiJoin,
     T_SortMerge,    // sort merge join
     T_Sort,
     T_Projection,

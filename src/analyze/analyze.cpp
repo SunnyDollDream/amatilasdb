@@ -28,10 +28,16 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
 
         // 检查是否有SEMI JOIN
         bool has_semi_join = false;
+        bool has_anti_join = false;
         std::string left_table_name;
         for (const auto& join_expr : x->jointree) {
             if (join_expr->type == SEMI_JOIN) {
                 has_semi_join = true;
+                left_table_name = join_expr->left;
+                break;
+            }
+            if (join_expr->type == ANTI_JOIN) {
+                has_anti_join = true;
                 left_table_name = join_expr->left;
                 break;
             }
@@ -51,6 +57,12 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                 get_all_cols({query->tables[0]}, all_cols);
             } else {
                 throw RMDBError("No tables found for SEMI JOIN");
+            }
+        } else if (has_anti_join){
+            if (!query->tables.empty()) {
+                get_all_cols({query->tables[0]}, all_cols);
+            } else {
+                throw RMDBError("No tables found for ANTI JOIN");
             }
         } else {
             get_all_cols(query->tables, all_cols);
@@ -72,6 +84,10 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                     if (has_semi_join) {
                         if (!sel_col.tab_name.empty() && sel_col.tab_name != left_table_name) {
                             throw RMDBError("Semi Join can only select columns from left table: " + left_table_name);
+                        }
+                    }else if (has_anti_join) {
+                        if (!sel_col.tab_name.empty() && sel_col.tab_name != left_table_name) {
+                            throw RMDBError("Anti Join can only select columns from left table: " + left_table_name);
                         }
                     }
                     sel_col = check_column(all_cols, sel_col, query->table_aliases);

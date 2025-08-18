@@ -81,6 +81,7 @@ path ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "AND" { return AND; }
 "JOIN" {return JOIN;}
 "SEMI" { return SEMI; }
+"ANTI" { return ANTI; }
 "ON" { return ON; }
 "EXIT" { return EXIT; }
 "HELP" { return HELP; }
