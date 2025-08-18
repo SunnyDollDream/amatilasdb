@@ -64,8 +64,26 @@ bool AntiJoinExecutor::check_cond(RmRecord *left_rec, RmRecord *right_rec, const
     auto left_cols = left_->cols();
     auto right_cols = right_->cols();
     
-    auto left_col_it = left_->get_col(left_cols, cond.lhs_col);
-    auto right_col_it = right_->get_col(right_cols, cond.rhs_col);
+//    auto left_col_it = left_->get_col(left_cols, cond.lhs_col);
+//    auto right_col_it = right_->get_col(right_cols, cond.rhs_col);
+    // 智能查找列：先尝试在预期的表中查找，如果找不到则在另一个表中查找
+    std::vector<ColMeta>::const_iterator left_col_it, right_col_it;
+
+    // 查找左侧列
+    try {
+        left_col_it = left_->get_col(left_->cols(), cond.lhs_col);
+    } catch (const ColumnNotFoundError&) {
+        // 如果在左表中找不到，尝试在右表中查找
+        left_col_it = right_->get_col(right_->cols(), cond.lhs_col);
+    }
+
+    // 查找右侧列
+    try {
+        right_col_it = right_->get_col(right_->cols(), cond.rhs_col);
+    } catch (const ColumnNotFoundError&) {
+        // 如果在右表中找不到，尝试在左表中查找
+        right_col_it = left_->get_col(left_->cols(), cond.rhs_col);
+    }
     
     char *left_data = left_rec->data + left_col_it->offset;
     char *right_data = right_rec->data + right_col_it->offset;
